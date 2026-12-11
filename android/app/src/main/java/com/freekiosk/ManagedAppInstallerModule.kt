@@ -17,6 +17,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.ZipFile
 
 /**
  * Installs a *managed third-party APK* pushed by FreeKiosk Cloud (OTA).
@@ -36,6 +37,8 @@ class ManagedAppInstallerModule(reactContext: ReactApplicationContext) :
         private const val TAG = "ManagedAppInstaller"
         private const val INSTALL_ACTION = "com.freekiosk.MANAGED_APP_INSTALL_RESULT"
         private const val MIN_APK_BYTES = 50_000L // anything smaller is almost certainly an HTML error page
+        private const val MAX_SPLIT_ENTRIES = 32
+        private const val MAX_SPLIT_UNCOMPRESSED_BYTES = 512L * 1024L * 1024L
     }
 
     @ReactMethod
@@ -86,10 +89,10 @@ class ManagedAppInstallerModule(reactContext: ReactApplicationContext) :
                 }
 
                 apkFile = downloadApk(downloadUrl, authToken)
-                // Verify the downloaded APK actually is the expected package before install.
-                verifyApkPackage(apkFile, expectedPackage)
-                // installSilently owns the promise from here (async via receiver).
-                installSilently(apkFile, expectedPackage, promise)
+                // Support both standalone .apk and Split APK bundles (.apks/.xapk/.zip)
+                val (apkFiles, cleanupDir) = prepareApkFiles(apkFile, expectedPackage)
+                // installSilently owns the promise and file cleanup from here (async via receiver).
+                installSilently(apkFiles, cleanupDir, apkFile, expectedPackage, promise)
             } catch (e: Exception) {
                 android.util.Log.e(TAG, "Install error: ${e.message}", e)
                 apkFile?.delete()
@@ -146,25 +149,101 @@ class ManagedAppInstallerModule(reactContext: ReactApplicationContext) :
     }
 
     /**
-     * Parse the downloaded APK's manifest (without installing it) and reject if its package
-     * name does not match [expectedPackage]. Closes the gap where a MITM/malicious download
-     * could deliver an APK for a different package than the one the cloud asked to install.
+     * Validate [downloadedFile] as either a single APK or a Split APK ZIP archive (.apks/.xapk/.zip).
+     * Every split APK inside an archive is verified against [expectedPackage] before commit.
      */
-    private fun verifyApkPackage(apkFile: File, expectedPackage: String?) {
+    private fun prepareApkFiles(
+        downloadedFile: File,
+        expectedPackage: String?,
+    ): Pair<List<File>, File?> {
         if (expectedPackage.isNullOrEmpty()) {
             throw RuntimeException("expectedPackage is required for a silent install.")
         }
         val pm = reactApplicationContext.packageManager
-        val info = pm.getPackageArchiveInfo(apkFile.absolutePath, 0)
-            ?: throw RuntimeException("Downloaded file is not a valid APK (cannot parse manifest).")
-        if (info.packageName != expectedPackage) {
-            throw RuntimeException(
-                "APK package mismatch: downloaded ${info.packageName}, expected $expectedPackage.",
-            )
+        val singleInfo = pm.getPackageArchiveInfo(downloadedFile.absolutePath, 0)
+        if (singleInfo != null) {
+            if (singleInfo.packageName != expectedPackage) {
+                throw RuntimeException(
+                    "APK package mismatch: downloaded ${singleInfo.packageName}, expected $expectedPackage.",
+                )
+            }
+            return Pair(listOf(downloadedFile), null)
+        }
+
+        val extractDir = File(
+            reactApplicationContext.cacheDir,
+            "managed_apks/split-${System.currentTimeMillis()}",
+        ).apply { mkdirs() }
+        val extractRootCanonical = extractDir.canonicalPath + File.separator
+        val extractedApks = mutableListOf<File>()
+
+        try {
+            ZipFile(downloadedFile).use { zip ->
+                val entries = zip.entries()
+                var totalBytes = 0L
+                val seenNames = mutableSetOf<String>()
+
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (entry.isDirectory) continue
+                    val baseName = File(entry.name).name
+                    if (!baseName.endsWith(".apk", ignoreCase = true)) continue
+                    if (extractedApks.size >= MAX_SPLIT_ENTRIES) {
+                        throw RuntimeException("Too many APK entries in split archive (max $MAX_SPLIT_ENTRIES).")
+                    }
+                    if (!seenNames.add(baseName)) {
+                        throw RuntimeException("Duplicate APK entry name in split archive: $baseName")
+                    }
+
+                    val outFile = File(extractDir, baseName)
+                    if (!outFile.canonicalPath.startsWith(extractRootCanonical)) {
+                        throw RuntimeException("Blocked unsafe ZIP entry path: ${entry.name}")
+                    }
+
+                    zip.getInputStream(entry).use { input ->
+                        outFile.outputStream().use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                totalBytes += read
+                                if (totalBytes > MAX_SPLIT_UNCOMPRESSED_BYTES) {
+                                    throw RuntimeException("Split archive exceeds maximum uncompressed size.")
+                                }
+                                output.write(buffer, 0, read)
+                            }
+                        }
+                    }
+
+                    val splitInfo = pm.getPackageArchiveInfo(outFile.absolutePath, 0)
+                        ?: throw RuntimeException("Invalid split APK inside archive: $baseName")
+                    if (splitInfo.packageName != expectedPackage) {
+                        throw RuntimeException(
+                            "Split APK mismatch ($baseName): found ${splitInfo.packageName}, expected $expectedPackage.",
+                        )
+                    }
+                    extractedApks.add(outFile)
+                }
+            }
+
+            if (extractedApks.isEmpty()) {
+                throw RuntimeException("Downloaded file is not a valid APK and contains no .apk splits.")
+            }
+
+            return Pair(extractedApks, extractDir)
+        } catch (e: Exception) {
+            extractDir.deleteRecursively()
+            throw e
         }
     }
 
-    private fun installSilently(apkFile: File, expectedPackage: String?, promise: Promise) {
+    private fun installSilently(
+        apkFiles: List<File>,
+        cleanupDir: File?,
+        downloadedFile: File,
+        expectedPackage: String?,
+        promise: Promise,
+    ) {
         val context = reactApplicationContext
         val packageInstaller = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(
@@ -176,9 +255,18 @@ class ManagedAppInstallerModule(reactContext: ReactApplicationContext) :
 
         val sessionId = packageInstaller.createSession(params)
         val session = packageInstaller.openSession(sessionId)
-        session.openWrite("package", 0, apkFile.length()).use { output ->
-            apkFile.inputStream().use { input -> input.copyTo(output) }
-            session.fsync(output)
+        try {
+            for (apk in apkFiles) {
+                session.openWrite(apk.name, 0, apk.length()).use { output ->
+                    apk.inputStream().use { input -> input.copyTo(output) }
+                    session.fsync(output)
+                }
+            }
+        } catch (e: Exception) {
+            session.abandon()
+            cleanupDir?.deleteRecursively()
+            downloadedFile.delete()
+            throw e
         }
 
         // Per-session broadcast carries the PackageInstaller result back to us so
@@ -189,7 +277,8 @@ class ManagedAppInstallerModule(reactContext: ReactApplicationContext) :
             override fun onReceive(c: Context?, intent: Intent?) {
                 if (!settled.compareAndSet(false, true)) return
                 try { context.unregisterReceiver(this) } catch (_: Exception) {}
-                apkFile.delete()
+                cleanupDir?.deleteRecursively()
+                downloadedFile.delete()
 
                 val status = intent?.getIntExtra(
                     PackageInstaller.EXTRA_STATUS,
