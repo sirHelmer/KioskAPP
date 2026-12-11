@@ -69,12 +69,12 @@ describe('CloudCommandService uninstall_apk', () => {
     expect(reports[1].body.status).toBe('error');
   });
 
-  it('refuses to uninstall OWN_PACKAGE', async () => {
+  it('refuses to uninstall OWN_PACKAGE (com.ihelmer.kioskapp)', async () => {
     const reports = installFetch([
       {
         id: 'cmd-own',
         type: 'uninstall_apk',
-        params: { package_name: 'com.freekiosk' },
+        params: { package_name: 'com.ihelmer.kioskapp' },
         created_at: '',
         expires_at: future(),
       },
@@ -85,7 +85,7 @@ describe('CloudCommandService uninstall_apk', () => {
     expect(nativeInstaller.uninstallPackage).not.toHaveBeenCalled();
     expect(reports[0].body).toMatchObject({
       status: 'error',
-      error_message: expect.stringContaining('Cannot uninstall own kiosk package'),
+      error_message: expect.stringContaining('Cannot uninstall own kiosk package (com.ihelmer.kioskapp)'),
     });
   });
 

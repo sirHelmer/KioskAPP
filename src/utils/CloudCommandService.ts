@@ -24,6 +24,7 @@ import { getCloudCredentials, CloudCredentials } from './secureStorage';
 import { StorageService } from './storage';
 import ManagedAppInstaller from './ManagedAppInstaller';
 import { APP_PACKAGE_ID } from './appPackage';
+import { invalidateInstalledAppsInventory } from './InstalledAppsInventory';
 
 const { HttpServerModule, WifiControlModule } = NativeModules;
 
@@ -278,6 +279,7 @@ class CloudCommandServiceClass {
     }
     try {
       const result = await ManagedAppInstaller.uninstallPackage(packageName);
+      invalidateInstalledAppsInventory();
       return {
         ok: true,
         result: { status: result?.status ?? 'success', package: result?.package ?? packageName },
@@ -411,6 +413,7 @@ class CloudCommandServiceClass {
           u.package_name ?? null,
         );
         await StorageService.saveInflightCommand(null);
+        invalidateInstalledAppsInventory();
         await this.reportResult(c, u.command_id, {
           ok: true,
           result: {
@@ -421,6 +424,7 @@ class CloudCommandServiceClass {
         });
       } catch (error: any) {
         await StorageService.saveInflightCommand(null);
+        invalidateInstalledAppsInventory();
         await this.reportResult(c, u.command_id, {
           ok: false,
           error: error?.message ?? String(error),
