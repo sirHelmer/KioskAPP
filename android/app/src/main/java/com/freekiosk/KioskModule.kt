@@ -491,6 +491,11 @@ class KioskModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val adminComponent = ComponentName(reactApplicationContext, DeviceAdminReceiver::class.java)
                         if (dpm.isDeviceOwnerApp(reactApplicationContext.packageName)) {
                             dpm.setScreenCaptureDisabled(adminComponent, false)
+                            try {
+                                dpm.clearPackagePersistentPreferredActivities(adminComponent, reactApplicationContext.packageName)
+                            } catch (e: Exception) {
+                                android.util.Log.w("KioskModule", "Could not clear persistent preferred launcher: ${e.message}")
+                            }
                         }
                         activity.disableKioskRestrictions()
                         activity.stopLockTask()
@@ -698,8 +703,9 @@ class KioskModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 }
                             }
 
-                            // Add all managed apps to the lock task whitelist
+                            // Add all managed apps and safe Android/Google system helpers to the lock task whitelist
                             whitelist.addAll(getManagedAppPackages())
+                            whitelist.addAll(SystemHelperPackages.getInstalledPackages(reactApplicationContext))
 
                             // Add print spooler packages if window.print() is enabled
                             if (isWindowPrintEnabled()) {
@@ -820,6 +826,11 @@ class KioskModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val adminComponent = ComponentName(reactApplicationContext, DeviceAdminReceiver::class.java)
                         if (dpm.isDeviceOwnerApp(reactApplicationContext.packageName)) {
                             dpm.setScreenCaptureDisabled(adminComponent, false)
+                            try {
+                                dpm.clearPackagePersistentPreferredActivities(adminComponent, reactApplicationContext.packageName)
+                            } catch (e: Exception) {
+                                android.util.Log.w("KioskModule", "Could not clear persistent preferred launcher: ${e.message}")
+                            }
                         }
                         activity.stopLockTask()
                         android.util.Log.d("KioskModule", "Lock task stopped")

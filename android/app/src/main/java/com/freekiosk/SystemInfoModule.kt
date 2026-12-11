@@ -1,5 +1,6 @@
 package com.freekiosk
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -13,6 +14,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import android.provider.Settings
+import android.telephony.SubscriptionInfo
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
@@ -475,6 +478,146 @@ class SystemInfoModule(reactContext: ReactApplicationContext) : ReactContextBase
         } catch (e: Exception) {
             DebugLog.errorProduction("SystemInfo", "Location error: ${e.message}")
             promise.resolve(null)
+        }
+    }
+
+    private fun normalizeIdentityValue(raw: String?): String? {
+        val trimmed = raw?.trim() ?: return null
+        if (trimmed.isEmpty()) return null
+        val lower = trimmed.lowercase(Locale.US)
+        if (lower == "unknown" || lower == "null" || lower == "undefined") return null
+        return trimmed
+    }
+
+    /**
+     * Collects hardware identity (IMEI, serial number) and active SIM info (ICCID,
+     * operator, phone number) in Device Owner mode, returning null fields gracefully
+     * on Wi-Fi-only or unprivileged devices without logging any raw identifiers.
+     */
+    @ReactMethod
+    fun getDeviceIdentityAndSimInfo(promise: Promise) {
+        val result = Arguments.createMap()
+        try {
+            val tm = reactApplicationContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+
+            var imei: String? = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && tm != null) {
+                imei = try {
+                    @SuppressLint("MissingPermission")
+                    val primary = normalizeIdentityValue(tm.imei)
+                    primary ?: try {
+                        @SuppressLint("MissingPermission")
+                        normalizeIdentityValue(tm.getImei(0))
+                    } catch (_: Exception) {
+                        null
+                    }
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            val serialNumber: String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    @SuppressLint("HardwareIds", "MissingPermission")
+                    val rawSerial = Build.getSerial()
+                    normalizeIdentityValue(rawSerial)
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                normalizeIdentityValue(Build.SERIAL)
+            }
+
+            var simIccid: String? = null
+            var simOperatorName: String? = null
+            var simPhoneNumber: String? = null
+
+            try {
+                val sm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                    reactApplicationContext.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                } else {
+                    null
+                }
+
+                val activeSubs: List<SubscriptionInfo>? = try {
+                    @Suppress("MissingPermission")
+                    sm?.activeSubscriptionInfoList
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: Exception) {
+                    null
+                }
+
+                val primarySub = activeSubs?.firstOrNull()
+                if (primarySub != null) {
+                    simIccid = normalizeIdentityValue(primarySub.iccId)
+                    simOperatorName = normalizeIdentityValue(primarySub.carrierName?.toString())
+                        ?: normalizeIdentityValue(primarySub.displayName?.toString())
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && sm != null) {
+                        simPhoneNumber = try {
+                            @Suppress("MissingPermission")
+                            normalizeIdentityValue(sm.getPhoneNumber(primarySub.subscriptionId))
+                        } catch (_: SecurityException) {
+                            null
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    if (simPhoneNumber == null) {
+                        @Suppress("DEPRECATION")
+                        simPhoneNumber = normalizeIdentityValue(primarySub.number)
+                    }
+                }
+
+                if (tm != null) {
+                    if (simOperatorName == null) {
+                        simOperatorName = normalizeIdentityValue(tm.simOperatorName)
+                    }
+                    if (simPhoneNumber == null) {
+                        simPhoneNumber = try {
+                            @Suppress("MissingPermission", "DEPRECATION", "HardwareIds")
+                            normalizeIdentityValue(tm.line1Number)
+                        } catch (_: SecurityException) {
+                            null
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    if (simIccid == null) {
+                        simIccid = try {
+                            @Suppress("MissingPermission", "DEPRECATION", "HardwareIds")
+                            normalizeIdentityValue(tm.simSerialNumber)
+                        } catch (_: SecurityException) {
+                            null
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Ignore SIM read failures on Wi-Fi-only devices
+            }
+
+            if (imei != null) result.putString("imei", imei) else result.putNull("imei")
+            if (serialNumber != null) result.putString("serialNumber", serialNumber) else result.putNull("serialNumber")
+            if (simIccid != null) result.putString("simIccid", simIccid) else result.putNull("simIccid")
+            if (simOperatorName != null) result.putString("simOperatorName", simOperatorName) else result.putNull("simOperatorName")
+            if (simPhoneNumber != null) result.putString("simPhoneNumber", simPhoneNumber) else result.putNull("simPhoneNumber")
+
+            promise.resolve(result)
+        } catch (e: Exception) {
+            result.putNull("imei")
+            result.putNull("serialNumber")
+            result.putNull("simIccid")
+            result.putNull("simOperatorName")
+            result.putNull("simPhoneNumber")
+            promise.resolve(result)
         }
     }
 }

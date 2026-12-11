@@ -151,15 +151,30 @@ class CloudCommandServiceClass {
       // Persist before dispatch: `reboot` takes the device down and a self-update
       // replaces this very process, so without a marker on disk their result could
       // never be reported and the command stayed 'sent' on the server for good.
+      const killsProcess = cmd.type === 'reboot';
       await StorageService.saveInflightCommand({
         commandId: cmd.id,
         type: cmd.type,
-        killsProcess: cmd.type === 'reboot',
+        killsProcess,
       } satisfies InflightCommand);
 
       const outcome = await this.runCommand(cmd, c);
-      await StorageService.saveInflightCommand(null);
-      await this.reportResult(c, cmd.id, outcome);
+      if (killsProcess && outcome.ok) {
+        const report: PendingReport = {
+          commandId: cmd.id,
+          status: 'success',
+          result: outcome.result ?? null,
+          errorMessage: '',
+          attempts: 0,
+        };
+        const sent = await this.postResult(c, report);
+        if (sent) {
+          await StorageService.saveInflightCommand(null);
+        }
+      } else {
+        await StorageService.saveInflightCommand(null);
+        await this.reportResult(c, cmd.id, outcome);
+      }
     }
   }
 

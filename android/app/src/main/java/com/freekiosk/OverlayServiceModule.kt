@@ -31,9 +31,21 @@ class OverlayServiceModule(reactContext: ReactApplicationContext) :
                 }
             }
 
+            val sanitizedTapCount = tapCount.coerceIn(2, 20)
+            val sanitizedTapTimeout = tapTimeout.coerceIn(500, 5000).toLong()
+
+            val prefs = reactApplicationContext.getSharedPreferences("FreeKioskSettings", android.content.Context.MODE_PRIVATE)
+            prefs.edit().apply {
+                putString("overlay_return_mode", returnMode)
+                putInt("overlay_required_taps", sanitizedTapCount)
+                putLong("overlay_tap_timeout", sanitizedTapTimeout)
+                putString("overlay_button_position", buttonPosition)
+                apply()
+            }
+
             val serviceIntent = Intent(reactApplicationContext, OverlayService::class.java)
-            serviceIntent.putExtra("REQUIRED_TAPS", tapCount.coerceIn(2, 20))
-            serviceIntent.putExtra("TAP_TIMEOUT", tapTimeout.coerceIn(500, 5000).toLong())
+            serviceIntent.putExtra("REQUIRED_TAPS", sanitizedTapCount)
+            serviceIntent.putExtra("TAP_TIMEOUT", sanitizedTapTimeout)
             serviceIntent.putExtra("RETURN_MODE", returnMode)
             serviceIntent.putExtra("BUTTON_POSITION", buttonPosition)
             

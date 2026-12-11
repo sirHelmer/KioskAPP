@@ -816,6 +816,14 @@ class HttpServerModule(private val reactContext: ReactApplicationContext) :
             }
             "reboot" -> {
                 return try {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                        Log.w(TAG, "Reboot failed: requires Android 7.0+ (API 24)")
+                        return JSONObject().apply {
+                            put("executed", false)
+                            put("command", command)
+                            put("error", "Reboot requires Android 7.0+ (API 24)")
+                        }
+                    }
                     val dpm = reactContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
                     val adminComponent = android.content.ComponentName(reactContext, DeviceAdminReceiver::class.java)
                     if (dpm.isDeviceOwnerApp(reactContext.packageName)) {
@@ -832,6 +840,20 @@ class HttpServerModule(private val reactContext: ReactApplicationContext) :
                             put("command", command)
                             put("error", "Reboot requires Device Owner mode")
                         }
+                    }
+                } catch (e: SecurityException) {
+                    Log.e(TAG, "Reboot security error: ${e.message}")
+                    JSONObject().apply {
+                        put("executed", false)
+                        put("command", command)
+                        put("error", "Reboot failed: ${e.message}")
+                    }
+                } catch (e: IllegalStateException) {
+                    Log.e(TAG, "Reboot blocked by system state: ${e.message}")
+                    JSONObject().apply {
+                        put("executed", false)
+                        put("command", command)
+                        put("error", "Reboot failed: ${e.message}")
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Reboot failed: ${e.message}")

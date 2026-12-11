@@ -10,6 +10,7 @@ import { SignagePlaylist } from './SignagePlaylist';
 import { ServerClock } from './ServerClock';
 import { deviceTimeZone } from './DeviceTimeZone';
 import { collectDeviceLocation } from './DeviceLocationTelemetry';
+import { collectDeviceIdentityTelemetry } from './DeviceIdentityTelemetry';
 import KioskModule from './KioskModule';
 import { collectInstalledAppsInventory } from './InstalledAppsInventory';
 import {
@@ -138,6 +139,7 @@ class CloudSyncServiceClass {
   private provisioningAttempts = 0;
   private provisioningStatus: ProvisioningStatus = { state: 'none' };
   private lastHeartbeatAtMs = 0;
+  private isSendingHeartbeat = false;
   private isRunning = false;
   // Screens that rely on the heartbeat loop. The kiosk screen can be mounted twice in a row (an ADB
   // config restarts the activity), and React runs the first one's cleanup after the second one's start:
@@ -205,7 +207,11 @@ class CloudSyncServiceClass {
    * @param options.force bypass the debounce, for an explicit republish (e.g. after the
    *   permission wizard changes the capability list) rather than a scheduled tick.
    */
-  async sendHeartbeat(creds?: CloudCredentials, options?: { force?: boolean }): Promise<void> {
+  async sendHeartbeat(
+    creds?: CloudCredentials,
+    options?: { force?: boolean; awaitCommands?: boolean },
+  ): Promise<void> {
+    if (this.isSendingHeartbeat) return;
     const c = creds ?? await getCloudCredentials();
     if (!c) return;
 
@@ -216,6 +222,7 @@ class CloudSyncServiceClass {
     const now = Date.now();
     if (!options?.force && now - this.lastHeartbeatAtMs < MIN_HEARTBEAT_GAP_MS) return;
     this.lastHeartbeatAtMs = now;
+    this.isSendingHeartbeat = true;
 
     try {
       const config = await StorageService.exportConfig();
@@ -238,6 +245,7 @@ class CloudSyncServiceClass {
       // Collect device telemetry for live status
       let telemetry: Record<string, unknown> = {};
       let appsInventoryPayload: Record<string, unknown> = {};
+      let simPayload: Record<string, unknown> = {};
       try {
         const status = await DeviceControlService.getStatus();
         // Refresh the capability list every heartbeat so granting a permission
@@ -248,6 +256,10 @@ class CloudSyncServiceClass {
         const appsInventory = await collectInstalledAppsInventory(status.device.isDeviceOwner).catch(() => null);
         if (appsInventory) {
           appsInventoryPayload = { ...appsInventory };
+        }
+        const identityPayload = await collectDeviceIdentityTelemetry().catch(() => null);
+        if (identityPayload?.sim) {
+          simPayload = { sim: identityPayload.sim };
         }
         telemetry = {
           // No battery key on a TV or a box: the cloud keeps it empty instead of storing
@@ -286,6 +298,8 @@ class CloudSyncServiceClass {
             android_version: status.device.androidVersion,
             // #300: lets the cloud match a tablet with the identifier its local REST API shows
             ...(status.device.androidId ? { android_id: status.device.androidId } : {}),
+            ...(identityPayload?.imei ? { imei: identityPayload.imei } : {}),
+            ...(identityPayload?.serial_number ? { serial_number: identityPayload.serial_number } : {}),
             form_factor: formFactor(),
             free_storage_mb: status.device.freeStorageMb,
             free_memory_mb: status.device.freeMemoryMb,
@@ -317,6 +331,7 @@ class CloudSyncServiceClass {
           body: JSON.stringify({
             ...telemetry,
             ...appsInventoryPayload,
+            ...simPayload,
             ...(locationPayload ?? {}),
             config,
             config_version: configVersion,
@@ -368,14 +383,23 @@ class CloudSyncServiceClass {
         DeviceEventEmitter.emit(CONFIG_UPDATED_EVENT);
       }
 
-      // Pull + execute any pending commands / APK updates. Fire-and-forget so
-      // the heartbeat loop is never blocked by a long install; the service
-      // guards against overlapping polls internally.
-      if (data.pending_commands > 0) {
-        CloudCommandService.poll(c).catch(() => {/* poll() handles its own errors */});
+      if (options?.awaitCommands) {
+        await CloudCommandService.settleOutstanding(c).catch(() => {/* handles its own errors */});
+        if (data.pending_commands > 0) {
+          await CloudCommandService.poll(c).catch(() => {/* poll() handles its own errors */});
+        }
+      } else {
+        // Pull + execute any pending commands / APK updates. Fire-and-forget so
+        // the foreground heartbeat loop is never blocked by a long install; the
+        // service guards against overlapping polls internally.
+        if (data.pending_commands > 0) {
+          CloudCommandService.poll(c).catch(() => {/* poll() handles its own errors */});
+        }
       }
     } catch (error) {
       console.error('[CloudSync] Heartbeat error:', error);
+    } finally {
+      this.isSendingHeartbeat = false;
     }
   }
 

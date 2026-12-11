@@ -168,6 +168,7 @@ class OverlayService : Service() {
     private var timeText: TextView? = null
     private var tapCount = 0
     private var firstTapTime = 0L // Time of first tap in sequence
+    private var lastTapTime = 0L // Debounce against simultaneous multi-finger touches
     // Cache Bluetooth isConnected Method to avoid reflection on every status bar update
     private var btIsConnectedMethod: java.lang.reflect.Method? = null
     private val tapHandler = Handler(Looper.getMainLooper())
@@ -226,7 +227,7 @@ class OverlayService : Service() {
                 Intent.ACTION_SCREEN_ON -> {
                     DebugLog.d("OverlayService", "Screen ON - ensuring overlay is visible")
                     // Recréer l'overlay si nécessaire
-                    if (overlayView == null) {
+                    if (overlayView == null && returnMode != "volume_only") {
                         createOverlay()
                     }
                     // MQTT watchdog: check connection on screen wake
@@ -313,9 +314,11 @@ class OverlayService : Service() {
         // Start MQTT watchdog — periodically checks MQTT health
         startMqttWatchdog()
         
-        // Créer l'overlay seulement si la permission est accordée
+        // Créer l'overlay seulement si la permission est accordée et que le retour tactile est actif
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
-            createOverlay()
+            if (returnMode != "volume_only") {
+                createOverlay()
+            }
         } else {
             DebugLog.d("OverlayService", "Overlay permission not granted - running without visible button")
         }
@@ -325,6 +328,10 @@ class OverlayService : Service() {
         try {
             val prefs = getSharedPreferences("FreeKioskSettings", Context.MODE_PRIVATE)
             buttonOpacity = prefs.getFloat("overlay_button_opacity", 0.0f)
+            returnMode = prefs.getString("overlay_return_mode", "tap_anywhere") ?: "tap_anywhere"
+            requiredTaps = prefs.getInt("overlay_required_taps", 5).coerceIn(2, 20)
+            tapTimeout = prefs.getLong("overlay_tap_timeout", 1500L).coerceIn(500L, 5000L)
+            buttonPosition = prefs.getString("overlay_button_position", "bottom-right") ?: "bottom-right"
             statusBarEnabled = prefs.getBoolean("status_bar_enabled", false)
             showBattery = prefs.getBoolean("status_bar_show_battery", true)
             showWifi = prefs.getBoolean("status_bar_show_wifi", true)
@@ -332,10 +339,14 @@ class OverlayService : Service() {
             showVolume = prefs.getBoolean("status_bar_show_volume", true)
             showTime = prefs.getBoolean("status_bar_show_time", true)
             showHomeButton = prefs.getBoolean("status_bar_show_home_button", false)
-            DebugLog.d("OverlayService", "Loaded settings - opacity: $buttonOpacity, status bar: $statusBarEnabled, items: B:$showBattery W:$showWifi BT:$showBluetooth V:$showVolume T:$showTime H:$showHomeButton")
+            DebugLog.d("OverlayService", "Loaded settings - opacity: $buttonOpacity, returnMode: $returnMode, status bar: $statusBarEnabled, items: B:$showBattery W:$showWifi BT:$showBluetooth V:$showVolume T:$showTime H:$showHomeButton")
         } catch (e: Exception) {
             DebugLog.errorProduction("OverlayService", "Failed to load settings: ${e.message}")
             buttonOpacity = 0.0f
+            returnMode = "tap_anywhere"
+            requiredTaps = 5
+            tapTimeout = 1500L
+            buttonPosition = "bottom-right"
             statusBarEnabled = false
             showBattery = true
             showWifi = true
@@ -452,6 +463,15 @@ class OverlayService : Service() {
             buttonPosition = position
             DebugLog.d("OverlayService", "Button position set to: $buttonPosition")
         }
+
+        // Persist return-mode parameters so START_STICKY restarts preserve volume_only and tap settings
+        getSharedPreferences("FreeKioskSettings", Context.MODE_PRIVATE).edit().apply {
+            putString("overlay_return_mode", returnMode)
+            putInt("overlay_required_taps", requiredTaps)
+            putLong("overlay_tap_timeout", tapTimeout)
+            putString("overlay_button_position", buttonPosition)
+            apply()
+        }
         
         // Get locked package and auto-relaunch settings for monitoring
         intent.getStringExtra("LOCKED_PACKAGE")?.let { pkg ->
@@ -489,7 +509,11 @@ class OverlayService : Service() {
         // Only recreate overlay if parameters changed or overlay doesn't exist
         val overlayParamsChanged = returnMode != oldReturnMode || buttonPosition != oldButtonPosition
         if (hasOverlayPermission) {
-            if (overlayView != null && overlayParamsChanged) {
+            if (returnMode == "volume_only") {
+                if (overlayView != null || indicatorView != null || returnButton != null) {
+                    removeTouchOverlayViews()
+                }
+            } else if (overlayView != null && overlayParamsChanged) {
                 DebugLog.d("OverlayService", "Overlay params changed, recreating")
                 destroyOverlay()
                 createOverlay()
@@ -520,6 +544,7 @@ class OverlayService : Service() {
             createButtonModeOverlay()
         } else if (returnMode == "volume_only") {
             DebugLog.d("OverlayService", "VOLUME_ONLY mode - skipping touch return overlay")
+            removeTouchOverlayViews()
         } else {
             DebugLog.d("OverlayService", "Creating TAP_ANYWHERE mode overlay")
             createTapAnywhereModeOverlay()
@@ -627,8 +652,10 @@ class OverlayService : Service() {
             
             // Ce listener reçoit TOUS les taps de l'écran grâce à FLAG_WATCH_OUTSIDE_TOUCH
             setOnTouchListener { _, event ->
-                if (event.action == android.view.MotionEvent.ACTION_OUTSIDE ||
-                    event.action == android.view.MotionEvent.ACTION_DOWN) {
+                if (returnMode != "volume_only" &&
+                    event.pointerCount <= 1 &&
+                    (event.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE ||
+                     event.actionMasked == android.view.MotionEvent.ACTION_DOWN)) {
                     handleTap()
                 }
                 false // Ne jamais bloquer
@@ -1150,7 +1177,15 @@ class OverlayService : Service() {
         // #190 — Reset the native inactivity countdown on any tap (External App mode).
         armInactivityTimer()
 
+        if (returnMode == "volume_only") {
+            return
+        }
+
         val now = System.currentTimeMillis()
+        if (now - lastTapTime < 80L) {
+            return
+        }
+        lastTapTime = now
 
         // First tap - record time and start timeout
         if (tapCount == 0) {
@@ -1328,11 +1363,21 @@ class OverlayService : Service() {
             }
 
             try {
+                val creatorOptions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ActivityOptions.makeBasic()
+                        .setPendingIntentCreatorBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                        .toBundle()
+                } else {
+                    null
+                }
                 val pendingIntent = PendingIntent.getActivity(
                     this,
                     10042,
                     homeIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    creatorOptions
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     val options = ActivityOptions.makeBasic()
@@ -1344,6 +1389,23 @@ class OverlayService : Service() {
                     pendingIntent.send()
                 }
                 DebugLog.d("OverlayService", "returnToKioskHome PendingIntent sent")
+
+                // Android 15/16 (Samsung Tab A11 OneUI): fallback via AccessibilityService if BAL still blocked
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (!MainActivity.isActivityResumed) {
+                        android.util.Log.w("OverlayService", "MainActivity did not resume after returnToKioskHome; trying AccessibilityService/startActivity fallback")
+                        try {
+                            val a11yService = FreeKioskAccessibilityService.instance
+                            if (a11yService != null) {
+                                a11yService.startActivity(homeIntent)
+                            } else {
+                                startActivity(homeIntent)
+                            }
+                        } catch (fallbackError: Exception) {
+                            DebugLog.errorProduction("OverlayService", "returnToKioskHome fallback failed: ${fallbackError.message}")
+                        }
+                    }
+                }, 250L)
             } catch (e: Exception) {
                 DebugLog.errorProduction("OverlayService", "returnToKioskHome PendingIntent failed, falling back to startActivity: ${e.message}")
                 startActivity(homeIntent)
@@ -1552,6 +1614,11 @@ class OverlayService : Service() {
             // Ignore managed background apps (keep-alive, launchOnBoot, etc.)
             // These apps may appear as "top" in UsageStats even though they run in background
             if (isManagedAppPackage(topPackage)) {
+                return
+            }
+
+            // Allow safe Android/Google system helper flows (Google Sign-In, permission dialogs, file pickers)
+            if (SystemHelperPackages.isSafeSystemHelper(topPackage)) {
                 return
             }
             
@@ -1875,6 +1942,37 @@ class OverlayService : Service() {
         mqttWatchdogRunnable = null
     }
 
+    private fun removeTouchOverlayViews() {
+        try {
+            // Supprimer l'overlay principal (invisible en mode tap_anywhere, button en mode button)
+            overlayView?.let {
+                try {
+                    windowManager?.removeView(it)
+                    DebugLog.d("OverlayService", "Overlay view removed")
+                } catch (e: Exception) {
+                    DebugLog.d("OverlayService", "Overlay already removed or not attached: ${e.message}")
+                }
+            }
+            overlayView = null
+
+            // Supprimer l'indicateur visuel (mode tap_anywhere seulement)
+            indicatorView?.let {
+                try {
+                    windowManager?.removeView(it)
+                    DebugLog.d("OverlayService", "Indicator view removed")
+                } catch (e: Exception) {
+                    DebugLog.d("OverlayService", "Indicator view already removed or not attached: ${e.message}")
+                }
+            }
+            indicatorView = null
+
+            // Clear returnButton reference
+            returnButton = null
+        } catch (e: Exception) {
+            DebugLog.errorProduction("OverlayService", "Error removing touch overlays: ${e.message}")
+        }
+    }
+
     private fun destroyOverlay() {
         try {
             DebugLog.d("OverlayService", "destroyOverlay() - statusBarView=${statusBarView != null}, overlayView=${overlayView != null}, indicatorView=${indicatorView != null}")
@@ -1890,30 +1988,7 @@ class OverlayService : Service() {
             }
             statusBarView = null
 
-            // Supprimer l'overlay principal (invisible en mode tap_anywhere, button en mode button)
-            overlayView?.let { 
-                try {
-                    windowManager?.removeView(it)
-                    DebugLog.d("OverlayService", "Overlay view removed")
-                } catch (e: Exception) {
-                    DebugLog.d("OverlayService", "Overlay already removed or not attached: ${e.message}")
-                }
-            }
-            overlayView = null
-            
-            // Supprimer l'indicateur visuel (mode tap_anywhere seulement)
-            indicatorView?.let { 
-                try {
-                    windowManager?.removeView(it)
-                    DebugLog.d("OverlayService", "Indicator view removed")
-                } catch (e: Exception) {
-                    DebugLog.d("OverlayService", "Indicator view already removed or not attached: ${e.message}")
-                }
-            }
-            indicatorView = null
-            
-            // Clear returnButton reference
-            returnButton = null
+            removeTouchOverlayViews()
 
             DebugLog.d("OverlayService", "All overlay views destroyed")
         } catch (e: Exception) {

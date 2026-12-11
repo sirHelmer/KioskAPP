@@ -86,6 +86,9 @@ class MainActivity : ReactActivity() {
     @Volatile
     var hasStarted = false
 
+    @Volatile
+    var isActivityResumed = false
+
     // Flag partagé pour bloquer le relaunch - accessible depuis OverlayService
     @Volatile
     var blockAutoRelaunch = false
@@ -341,6 +344,7 @@ class MainActivity : ReactActivity() {
     // Device Owner grants them silently; the others come back here and are asked in ONE request:
     // Android keeps a single pending request per activity, so separate calls swallowed each other
     // and the last prompt only showed after several launches.
+    grantPhoneIdentityPermissions()
     val toAsk = requestLocationPermission() + requestBluetoothPermissions() +
       requestWifiPermissions() + requestCameraPermission() + requestNotificationPermission()
     if (toAsk.isNotEmpty()) {
@@ -534,6 +538,26 @@ class MainActivity : ReactActivity() {
     return emptyList()
   }
 
+  private fun grantPhoneIdentityPermissions() {
+    if (!devicePolicyManager.isDeviceOwnerApp(packageName)) return
+    val perms = mutableListOf(Manifest.permission.READ_PHONE_STATE)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      perms.add(Manifest.permission.READ_PHONE_NUMBERS)
+    }
+    perms.forEach { perm ->
+      if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
+        try {
+          devicePolicyManager.setPermissionGrantState(
+            adminComponent,
+            packageName,
+            perm,
+            DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
+          )
+        } catch (_: Exception) {}
+      }
+    }
+  }
+
   private fun requestWifiPermissions(): List<String> {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return emptyList()
     if (ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES)
@@ -705,8 +729,9 @@ class MainActivity : ReactActivity() {
           }
         }
 
-        // Add all managed apps to lock task whitelist
+        // Add all managed apps and safe Android/Google system helpers to lock task whitelist
         whitelist.addAll(getManagedAppPackages())
+        whitelist.addAll(SystemHelperPackages.getInstalledPackages(this))
         
         // Add print spooler packages if window.print() is enabled
         if (isWindowPrintSettingEnabled()) {
@@ -879,6 +904,7 @@ class MainActivity : ReactActivity() {
   }
 
   override fun onPause() {
+    isActivityResumed = false
     super.onPause()
     cookieFlushHandler.removeCallbacks(cookieFlushRunnable)
     flushCookies()
@@ -889,6 +915,7 @@ class MainActivity : ReactActivity() {
 
   override fun onResume() {
     super.onResume()
+    isActivityResumed = true
     // #215: never leave the page frozen if the screen-on broadcast was missed.
     if (pageTimersPaused) setPageTimersPaused(false)
     // A wake interrupted by a restart never cancelled its notification.
@@ -1581,8 +1608,12 @@ class MainActivity : ReactActivity() {
     }
   }
 
+  private var tapSettingsLastTapTime = 0L
+
   private fun handleTapForSettings(x: Float, y: Float) {
     val now = System.currentTimeMillis()
+    if (now - tapSettingsLastTapTime < 80L) return
+    tapSettingsLastTapTime = now
     if (tapSettingsCount == 0) {
       tapSettingsFirstTapTime = now
       tapSettingsFirstX = x
@@ -1619,7 +1650,10 @@ class MainActivity : ReactActivity() {
     if (ev != null) {
       onEdgeTouchMaybeShowingTransientBars(ev)
     }
-    if (ev != null && ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && kioskScreenActive) {
+    if (ev != null && ev.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN) {
+      tapSettingsCount = 0
+    }
+    if (ev != null && ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && ev.pointerCount <= 1 && kioskScreenActive) {
       refreshTapSettingsConfig()
       if (tapSettingsEnabled) {
         handleTapForSettings(ev.rawX, ev.rawY)

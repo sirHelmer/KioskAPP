@@ -102,13 +102,25 @@ class AppLauncherModule(reactContext: ReactApplicationContext) : ReactContextBas
                                     DebugLog.d("AppLauncherModule", "Lock task features applied before launching external app")
                                 }
                                 
-                                // Mettre à jour la whitelist pour inclure cette app
+                                // Mettre à jour la whitelist pour inclure cette app et helpers système sûrs
                                 // Android 7 cannot read the whitelist back: leave it as the lock task start built it.
                                 val currentWhitelist = LockTaskCompat.readPackages(dpm, adminComponent)?.toMutableList()
-                                if (currentWhitelist != null && !currentWhitelist.contains(packageName)) {
-                                    currentWhitelist.add(packageName)
-                                    dpm.setLockTaskPackages(adminComponent, currentWhitelist.toTypedArray())
-                                    DebugLog.d("AppLauncherModule", "Added $packageName to Lock Task whitelist")
+                                if (currentWhitelist != null) {
+                                    var changed = false
+                                    if (!currentWhitelist.contains(packageName)) {
+                                        currentWhitelist.add(packageName)
+                                        changed = true
+                                    }
+                                    for (helperPkg in SystemHelperPackages.getInstalledPackages(reactApplicationContext)) {
+                                        if (!currentWhitelist.contains(helperPkg)) {
+                                            currentWhitelist.add(helperPkg)
+                                            changed = true
+                                        }
+                                    }
+                                    if (changed) {
+                                        dpm.setLockTaskPackages(adminComponent, currentWhitelist.toTypedArray())
+                                        DebugLog.d("AppLauncherModule", "Updated Lock Task whitelist with $packageName and system helpers")
+                                    }
                                 }
                             }
                         } catch (e: Exception) {

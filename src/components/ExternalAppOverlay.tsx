@@ -97,6 +97,7 @@ const ExternalAppOverlay: React.FC<ExternalAppOverlayProps> = ({
   // Return to settings — same mechanism as WebView (tap_anywhere / button)
   const gridTapCountRef = useRef<number>(0);
   const gridTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastGridTapTimeRef = useRef<number>(0);
   const firstTapXRef = useRef<number>(0);
   const firstTapYRef = useRef<number>(0);
   const TAP_PROXIMITY_RADIUS = 80;
@@ -106,6 +107,17 @@ const ExternalAppOverlay: React.FC<ExternalAppOverlayProps> = ({
   // button and volume_only never trigger return on arbitrary grid taps.
   const handleGridTouch = useCallback((event: any) => {
     if (returnMode === 'button' || returnMode === 'volume_only') return;
+
+    const touches = event?.nativeEvent?.touches;
+    if (Array.isArray(touches) && touches.length > 1) {
+      gridTapCountRef.current = 0;
+      if (gridTapTimerRef.current) clearTimeout(gridTapTimerRef.current);
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastGridTapTimeRef.current < 80) return;
+    lastGridTapTimeRef.current = now;
 
     const tapX = event.nativeEvent.pageX ?? 0;
     const tapY = event.nativeEvent.pageY ?? 0;

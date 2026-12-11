@@ -352,7 +352,7 @@ class KioskWatchdogService : Service() {
             // Unknown (usage access not granted) means we cannot tell an external app from
             // the launcher, and relaunching on a guess would hijack the app the user is on.
             if (foreground == null) return
-            if (foreground in getAllowedForegroundPackages()) return
+            if (foreground in getAllowedForegroundPackages() || SystemHelperPackages.isSafeSystemHelper(foreground)) return
         } else {
             // #282: a managed app opened from the page (geo:, tg:, tel:) is allowed by lock
             // task, so it is not a reason to drag the kiosk back over it. Narrower than the
@@ -361,7 +361,7 @@ class KioskWatchdogService : Service() {
             // up is not a managed app), and a stale external-app package does not either.
             val foreground = getForegroundPackageFromEvents()
             if (foreground != null && foreground != packageName &&
-                foreground in getManagedAppPackages()) return
+                (foreground in getManagedAppPackages() || SystemHelperPackages.isSafeSystemHelper(foreground))) return
         }
 
         val now = System.currentTimeMillis()
@@ -534,6 +534,7 @@ class KioskWatchdogService : Service() {
         val packages = mutableListOf(packageName)
         getExternalAppPackage()?.let { packages.add(it) }
         packages.addAll(getManagedAppPackages())
+        packages.addAll(SystemHelperPackages.getInstalledPackages(this))
         return packages.distinct()
     }
 

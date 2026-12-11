@@ -165,9 +165,10 @@ class BootLockActivity : Activity() {
 
             val admin = ComponentName(this, DeviceAdminReceiver::class.java)
 
-            // Build whitelist identical to MainActivity's: FreeKiosk + external app + managed apps
+            // Build whitelist identical to MainActivity's: FreeKiosk + external app + managed apps + safe system helpers
             val whitelist = mutableListOf(packageName)
             whitelist.addAll(readManagedAppPackages())
+            whitelist.addAll(SystemHelperPackages.getInstalledPackages(this))
             readExternalAppPackage()?.let { whitelist.add(it) }
             // #268: same opt-in as MainActivity's whitelist
             if (readAsyncStorageValue("@kiosk_allow_usb_debug_dialog", "false") == "true") {
