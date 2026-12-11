@@ -9,6 +9,7 @@ import { getMediaCacheReport } from './MediaCacheReport';
 import { SignagePlaylist } from './SignagePlaylist';
 import { ServerClock } from './ServerClock';
 import { deviceTimeZone } from './DeviceTimeZone';
+import { collectDeviceLocation } from './DeviceLocationTelemetry';
 import KioskModule from './KioskModule';
 import { collectInstalledAppsInventory } from './InstalledAppsInventory';
 import {
@@ -301,6 +302,9 @@ class CloudSyncServiceClass {
         // Telemetry is best-effort — never block heartbeat
       }
 
+      const locationEnabled = await StorageService.getCloudLocationReportingEnabled().catch(() => false);
+      const locationPayload = await collectDeviceLocation(locationEnabled).catch(() => null);
+
       const sentAt = Date.now();
       const response = await fetch(
         `${c.cloudUrl}/api/v1/devices/${c.deviceId}/heartbeat/`,
@@ -313,6 +317,7 @@ class CloudSyncServiceClass {
           body: JSON.stringify({
             ...telemetry,
             ...appsInventoryPayload,
+            ...(locationPayload ?? {}),
             config,
             config_version: configVersion,
             config_updated_at: configUpdatedAt,

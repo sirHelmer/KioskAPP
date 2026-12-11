@@ -6,7 +6,12 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.Manifest
 import android.content.pm.PackageManager
+import android.location.Location
 import android.location.LocationManager
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import android.net.wifi.WifiInfo
@@ -391,5 +396,85 @@ class SystemInfoModule(reactContext: ReactApplicationContext) : ReactContextBase
         }
 
         return audioInfo
+    }
+
+    /**
+     * Returns the best available last-known device location when FINE or COARSE location permission
+     * is granted, or null if permission is missing / no fix is available.
+     */
+    @ReactMethod
+    fun getLocation(promise: Promise) {
+        try {
+            val hasFine = ContextCompat.checkSelfPermission(
+                reactApplicationContext,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+            val hasCoarse = ContextCompat.checkSelfPermission(
+                reactApplicationContext,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (!hasFine && !hasCoarse) {
+                promise.resolve(null)
+                return
+            }
+
+            val lm = reactApplicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            if (lm == null) {
+                promise.resolve(null)
+                return
+            }
+
+            val providers = mutableListOf<String>()
+            if (hasFine) {
+                providers.add(LocationManager.GPS_PROVIDER)
+            }
+            providers.add(LocationManager.NETWORK_PROVIDER)
+            providers.add(LocationManager.PASSIVE_PROVIDER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                providers.add(LocationManager.FUSED_PROVIDER)
+            }
+
+            var best: Location? = null
+            for (provider in providers.distinct()) {
+                val loc = try {
+                    @Suppress("MissingPermission")
+                    lm.getLastKnownLocation(provider)
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: Exception) {
+                    null
+                }
+                if (loc != null) {
+                    if (
+                        best == null ||
+                        loc.time > best.time ||
+                        (loc.time == best.time && loc.hasAccuracy() && (!best.hasAccuracy() || loc.accuracy < best.accuracy))
+                    ) {
+                        best = loc
+                    }
+                }
+            }
+
+            if (best == null) {
+                promise.resolve(null)
+                return
+            }
+
+            val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val map = Arguments.createMap().apply {
+                putDouble("lat", best.latitude)
+                putDouble("lng", best.longitude)
+                putDouble("accuracy", if (best.hasAccuracy()) best.accuracy.toDouble() else 0.0)
+                putString("provider", best.provider ?: "unknown")
+                putString("timestamp", isoFormat.format(Date(best.time)))
+            }
+            promise.resolve(map)
+        } catch (e: Exception) {
+            DebugLog.errorProduction("SystemInfo", "Location error: ${e.message}")
+            promise.resolve(null)
+        }
     }
 }
