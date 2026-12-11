@@ -53,7 +53,7 @@
 [CmdletBinding()]
 param(
     [string] $Serial,
-    [string] $Component = 'com.freekiosk/.DeviceAdminReceiver',
+    [string] $Component = 'com.ihelmer.kioskapp/com.freekiosk.DeviceAdminReceiver',
     [switch] $Fix,
     [switch] $Remove,
     [switch] $Yes

@@ -24,11 +24,14 @@ const BluetoothDialog = require('../src/components/BluetoothDialog').default;
 const setTv = (value: boolean) =>
   Object.defineProperty(Platform, 'isTV', { configurable: true, get: () => value });
 
+let activeRenderer: ReactTestRenderer.ReactTestRenderer | null = null;
+
 const render = async () => {
   let renderer!: ReactTestRenderer.ReactTestRenderer;
   await act(async () => {
     renderer = ReactTestRenderer.create(<BluetoothDialog visible onClose={() => {}} />);
   });
+  activeRenderer = renderer;
   return renderer;
 };
 const toggle = async (r: ReactTestRenderer.ReactTestRenderer) => {
@@ -43,10 +46,20 @@ describe('BluetoothDialog toggle', () => {
 
   beforeEach(() => {
     mockSetEnabled.mockReset();
-    mockSetEnabled.mockResolvedValue({ success: true });
+    mockSetEnabled.mockImplementation(async (next: boolean) => {
+      mockEnabled = next;
+      return { success: true };
+    });
     alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   });
   afterEach(() => {
+    if (activeRenderer) {
+      const toUnmount = activeRenderer;
+      activeRenderer = null;
+      act(() => {
+        toUnmount.unmount();
+      });
+    }
     alertSpy.mockRestore();
     Object.defineProperty(Platform, 'isTV', { configurable: true, get: () => original });
   });

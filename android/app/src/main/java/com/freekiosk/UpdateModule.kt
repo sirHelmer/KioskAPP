@@ -32,7 +32,9 @@ class UpdateModule(reactContext: ReactApplicationContext) : ReactContextBaseJava
      */
     override fun getConstants(): MutableMap<String, Any> {
         return mutableMapOf(
-            "ENABLE_SELF_UPDATE" to BuildConfig.ENABLE_SELF_UPDATE
+            "ENABLE_SELF_UPDATE" to BuildConfig.ENABLE_SELF_UPDATE,
+            "APPLICATION_ID" to BuildConfig.APPLICATION_ID,
+            "GITHUB_RELEASES_REPO" to BuildConfig.GITHUB_RELEASES_REPO
         )
     }
 
@@ -106,10 +108,11 @@ class UpdateModule(reactContext: ReactApplicationContext) : ReactContextBaseJava
         }
         Thread {
             try {
+                val repo = BuildConfig.GITHUB_RELEASES_REPO
                 val apiUrl = if (includeBeta) {
-                    "https://api.github.com/repos/rushb-fr/freekiosk/releases?per_page=10"
+                    "https://api.github.com/repos/${repo}/releases?per_page=10"
                 } else {
-                    "https://api.github.com/repos/rushb-fr/freekiosk/releases/latest"
+                    "https://api.github.com/repos/${repo}/releases/latest"
                 }
                 
                 android.util.Log.d("UpdateModule", "Checking updates: includeBeta=$includeBeta, url=$apiUrl")
@@ -145,24 +148,35 @@ class UpdateModule(reactContext: ReactApplicationContext) : ReactContextBaseJava
                     val publishedAt = jsonObject.optString("published_at", "")
                     val isPrerelease = jsonObject.optBoolean("prerelease", false)
                     
-                    // Get the actual APK download URL from release assets
-                    var apkUrl = ""
+                    // Get the actual APK download URL from release assets, matching build variant (-cloudprovi vs full)
+                    var preferredApkUrl = ""
+                    var fallbackApkUrl = ""
                     val assetsArray = jsonObject.optJSONArray("assets")
                     if (assetsArray != null && assetsArray.length() > 0) {
                         for (i in 0 until assetsArray.length()) {
                             val asset = assetsArray.getJSONObject(i)
                             val assetName = asset.getString("name")
                             if (assetName.endsWith(".apk", ignoreCase = true)) {
-                                apkUrl = asset.getString("browser_download_url")
-                                android.util.Log.d("UpdateModule", "Found APK asset: $assetName")
-                                break
+                                val candidateUrl = asset.getString("browser_download_url")
+                                if (fallbackApkUrl.isEmpty()) {
+                                    fallbackApkUrl = candidateUrl
+                                }
+                                val isCloudproviAsset = assetName.contains("cloudprovi", ignoreCase = true)
+                                if (BuildConfig.IS_CLOUDPROVI_BUILD == isCloudproviAsset) {
+                                    preferredApkUrl = candidateUrl
+                                    android.util.Log.d("UpdateModule", "Found variant-matched APK asset: $assetName")
+                                    break
+                                }
                             }
                         }
                     }
-                    
+
+                    var apkUrl = if (preferredApkUrl.isNotEmpty()) preferredApkUrl else fallbackApkUrl
+
                     // Fallback to constructed URL if no asset found (should not happen)
                     if (apkUrl.isEmpty()) {
-                        apkUrl = "https://github.com/rushb-fr/freekiosk/releases/download/v${tagName}/FreeKiosk-v${tagName}.apk"
+                        val variantSuffix = if (BuildConfig.IS_CLOUDPROVI_BUILD) "-cloudprovi" else ""
+                        apkUrl = "https://github.com/${repo}/releases/download/v${tagName}/KioskApp-v${tagName}${variantSuffix}.apk"
                         android.util.Log.w("UpdateModule", "No APK asset found, using fallback URL")
                     }
                     

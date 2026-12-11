@@ -23,11 +23,12 @@ import { ApiService, ActionResult } from './ApiService';
 import { getCloudCredentials, CloudCredentials } from './secureStorage';
 import { StorageService } from './storage';
 import ManagedAppInstaller from './ManagedAppInstaller';
+import { APP_PACKAGE_ID } from './appPackage';
 
 const { HttpServerModule, WifiControlModule } = NativeModules;
 
 /** Our own package, so a self-update is recognised as a process-killing command. */
-const OWN_PACKAGE = 'com.freekiosk';
+const OWN_PACKAGE = APP_PACKAGE_ID;
 
 /** Give up on a result the server never accepted rather than retry it forever. */
 const MAX_REPORT_ATTEMPTS = 10;

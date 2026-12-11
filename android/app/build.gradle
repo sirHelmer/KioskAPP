@@ -119,7 +119,7 @@ android {
         unitTests.returnDefaultValues = true
     }
     defaultConfig {
-        applicationId "com.freekiosk"
+        applicationId "com.ihelmer.kioskapp"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 57
@@ -131,6 +131,8 @@ android {
         buildConfigField "boolean", "ENABLE_ALL_FILES_ACCESS", "${enableAllFilesAccess}"
         // The Play Store build alone carries the Play In-App Review library and offers its prompt.
         buildConfigField "boolean", "PLAY_STORE_BUILD", "${project.hasProperty('playstore')}"
+        buildConfigField "String", "GITHUB_RELEASES_REPO", '"sirHelmer/KioskAPP"'
+        buildConfigField "boolean", "IS_CLOUDPROVI_BUILD", "${project.hasProperty('cloudprovi')}"
 
         // Play Store compliance: when -Pplaystore is set, replace REQUEST_INSTALL_PACKAGES
         // with INTERNET (already declared → deduplicated by manifest merger → effectively removed)

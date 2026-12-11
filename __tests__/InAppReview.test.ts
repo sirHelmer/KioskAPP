@@ -96,8 +96,8 @@ describe('openStoreListing', () => {
   });
 
   it('points at the app of the Play Store listing', () => {
-    expect(PLAY_STORE_APP_URL).toBe('market://details?id=com.freekiosk');
-    expect(PLAY_STORE_WEB_URL).toBe('https://play.google.com/store/apps/details?id=com.freekiosk');
+    expect(PLAY_STORE_APP_URL).toBe('market://details?id=com.ihelmer.kioskapp');
+    expect(PLAY_STORE_WEB_URL).toBe('https://play.google.com/store/apps/details?id=com.ihelmer.kioskapp');
   });
 });
 
