@@ -16,7 +16,7 @@
  * app). Polling therefore only runs reliably in WebView/media mode. Full
  * coverage would require a native poller (cf. OverlayService for the screensaver).
  */
-import { NativeModules } from 'react-native';
+import { Linking, NativeModules } from 'react-native';
 import RNFS from 'react-native-fs';
 
 import { ApiService, ActionResult } from './ApiService';
@@ -244,6 +244,9 @@ class CloudCommandServiceClass {
     if (cmd.type === 'update_cloud_url') {
       return this.updateCloudUrl(cmd.params || {}, c);
     }
+    if (cmd.type === 'open_play_store') {
+      return this.openPlayStore(cmd.params || {});
+    }
 
     const mapper = COMMAND_MAP[cmd.type];
     if (!mapper) {
@@ -262,11 +265,7 @@ class CloudCommandServiceClass {
     }
   }
 
-  /**
-   * Silently uninstall a third-party package in Device Owner mode.
-   * Blocks empty/invalid identifiers and the kiosk app's own package.
-   */
-  private async uninstallApk(params: Record<string, any>): Promise<ActionResult> {
+  private extractPackageName(params: Record<string, any>): string | null {
     const raw =
       typeof params.package_name === 'string'
         ? params.package_name
@@ -275,6 +274,18 @@ class CloudCommandServiceClass {
           : '';
     const packageName = raw.trim();
     if (!packageName || !/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(packageName)) {
+      return null;
+    }
+    return packageName;
+  }
+
+  /**
+   * Silently uninstall a third-party package in Device Owner mode.
+   * Blocks empty/invalid identifiers and the kiosk app's own package.
+   */
+  private async uninstallApk(params: Record<string, any>): Promise<ActionResult> {
+    const packageName = this.extractPackageName(params);
+    if (!packageName) {
       return { ok: false, error: 'Invalid or missing package_name for uninstall_apk' };
     }
     if (packageName === OWN_PACKAGE) {
@@ -286,6 +297,42 @@ class CloudCommandServiceClass {
       return {
         ok: true,
         result: { status: result?.status ?? 'success', package: result?.package ?? packageName },
+      };
+    } catch (error: any) {
+      return { ok: false, error: error?.message ?? String(error) };
+    }
+  }
+
+  /**
+   * Open the Google Play Store details page for [package_name] (e.g. corporate apps requiring Play Store updates).
+   */
+  private async openPlayStore(params: Record<string, any>): Promise<ActionResult> {
+    const packageName = this.extractPackageName(params);
+    if (!packageName) {
+      return { ok: false, error: 'Invalid or missing package_name for open_play_store' };
+    }
+
+    const nativeLauncher = NativeModules?.AppLauncherModule as
+      | { openPlayStore?: (pkg: string) => Promise<{ opened: boolean; package: string; via: string }> }
+      | undefined;
+
+    try {
+      if (typeof nativeLauncher?.openPlayStore === 'function') {
+        const res = await nativeLauncher.openPlayStore(packageName);
+        return {
+          ok: true,
+          result: {
+            opened: res?.opened ?? true,
+            package: res?.package ?? packageName,
+            via: res?.via ?? 'play_store',
+          },
+        };
+      }
+
+      await Linking.openURL(`https://play.google.com/store/apps/details?id=${packageName}`);
+      return {
+        ok: true,
+        result: { opened: true, package: packageName, via: 'web' },
       };
     } catch (error: any) {
       return { ok: false, error: error?.message ?? String(error) };

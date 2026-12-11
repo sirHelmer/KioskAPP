@@ -32,6 +32,7 @@ interface IAppLauncherModule {
   launchBootApps(): Promise<number>;
   startBackgroundMonitor(): Promise<boolean>;
   stopBackgroundMonitor(): Promise<boolean>;
+  openPlayStore?: (packageName: string) => Promise<{ opened: boolean; package: string; via: string }>;
 }
 
 const { AppLauncherModule } = NativeModules;

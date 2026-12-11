@@ -551,6 +551,70 @@ class AppLauncherModule(reactContext: ReactApplicationContext) : ReactContextBas
         }
     }
 
+    /**
+     * Open a managed app's Google Play Store listing (or fallback web URL).
+     * Ensures Play Store (com.android.vending) is allowed in Lock Task mode when Device Owner.
+     */
+    @ReactMethod
+    fun openPlayStore(packageName: String, promise: Promise) {
+        val target = packageName.trim()
+        val pkgRegex = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")
+        if (target.isEmpty() || !pkgRegex.matches(target)) {
+            promise.reject("BAD_PACKAGE", "Invalid package name: $packageName")
+            return
+        }
+
+        try {
+            val currentActivity = reactApplicationContext.currentActivity
+            if (currentActivity is MainActivity && currentActivity.isTaskLocked()) {
+                try {
+                    val dpm = reactApplicationContext.getSystemService(android.content.Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+                    val adminComponent = android.content.ComponentName(reactApplicationContext, DeviceAdminReceiver::class.java)
+                    if (dpm.isDeviceOwnerApp(reactApplicationContext.packageName)) {
+                        val whitelist = LockTaskCompat.readPackages(dpm, adminComponent)?.toMutableList()
+                        if (whitelist != null && !whitelist.contains("com.android.vending")) {
+                            whitelist.add("com.android.vending")
+                            dpm.setLockTaskPackages(adminComponent, whitelist.toTypedArray())
+                        }
+                    }
+                } catch (e: Exception) {
+                    DebugLog.d("AppLauncherModule", "Could not whitelist Play Store in Lock Task: ${e.message}")
+                }
+            }
+
+            val marketUri = android.net.Uri.parse("market://details?id=$target")
+            val marketIntent = Intent(Intent.ACTION_VIEW, marketUri).apply {
+                setPackage("com.android.vending")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                reactApplicationContext.startActivity(marketIntent)
+                promise.resolve(Arguments.createMap().apply {
+                    putBoolean("opened", true)
+                    putString("package", target)
+                    putString("via", "play_store")
+                })
+                return
+            } catch (_: android.content.ActivityNotFoundException) {
+                val webIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://play.google.com/store/apps/details?id=$target"),
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                reactApplicationContext.startActivity(webIntent)
+                promise.resolve(Arguments.createMap().apply {
+                    putBoolean("opened", true)
+                    putString("package", target)
+                    putString("via", "web")
+                })
+            }
+        } catch (e: Exception) {
+            DebugLog.errorProduction("AppLauncherModule", "Failed to open Play Store for $target: ${e.message}")
+            promise.reject("ERROR_OPEN_PLAY_STORE", "Failed to open Play Store: ${e.message}")
+        }
+    }
+
     override fun onCatalystInstanceDestroy() {
         super.onCatalystInstanceDestroy()
         executor.shutdown()
