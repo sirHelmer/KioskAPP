@@ -10,12 +10,23 @@ export interface AppInfoAll extends AppInfo {
   hasLauncherActivity: boolean;
 }
 
+/** Inventory entry reported to Kiosk Cloud in device heartbeats. */
+export interface InstalledAppInventoryItem {
+  package_name: string;
+  app_name: string;
+  version_name: string;
+  version_code: number;
+  is_system: boolean;
+  has_launcher: boolean;
+}
+
 interface IAppLauncherModule {
   launchExternalApp(packageName: string): Promise<boolean>;
   isAppInstalled(packageName: string): Promise<boolean>;
   getInstalledApps(): Promise<AppInfo[]>;
   /** Returns all installed apps including non-UI user packages (fixes #112) */
   getAllInstalledApps(): Promise<AppInfoAll[]>;
+  getInstalledAppsInventory?: (includeSystemApps: boolean) => Promise<InstalledAppInventoryItem[]>;
   getPackageLabel(packageName: string): Promise<string>;
   getAppIcon(packageName: string, size: number): Promise<string>;
   launchBootApps(): Promise<number>;

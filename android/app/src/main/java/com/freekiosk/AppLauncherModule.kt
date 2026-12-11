@@ -233,6 +233,75 @@ class AppLauncherModule(reactContext: ReactApplicationContext) : ReactContextBas
         }
     }
 
+    /**
+     * Returns installed apps inventory for Kiosk Cloud heartbeat reporting.
+     * Includes launchable apps and user-installed packages, and optionally system apps/services
+     * when [includeSystemApps] is true and FreeKiosk holds Device Owner privileges.
+     */
+    @ReactMethod
+    fun getInstalledAppsInventory(includeSystemApps: Boolean, promise: Promise) {
+        executor.execute {
+            try {
+                val pm = reactApplicationContext.packageManager
+                val dpm = reactApplicationContext.getSystemService(android.content.Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+                val isDeviceOwner = dpm.isDeviceOwnerApp(reactApplicationContext.packageName)
+                val packages = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+
+                val entries = mutableListOf<Triple<String, String, WritableMap>>()
+                for (packageInfo in packages) {
+                    val hasLauncher = pm.launchIntentFor(packageInfo.packageName) != null
+                    val isSystemApp = (packageInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+
+                    if (!hasLauncher && isSystemApp && !(includeSystemApps && isDeviceOwner)) {
+                        continue
+                    }
+
+                    val appName = try {
+                        pm.getApplicationLabel(packageInfo).toString()
+                    } catch (_: Exception) {
+                        packageInfo.packageName
+                    }
+
+                    var versionName = ""
+                    var versionCode = 0
+                    try {
+                        val pkgInfo = pm.getPackageInfo(packageInfo.packageName, 0)
+                        versionName = pkgInfo.versionName ?: ""
+                        versionCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                            pkgInfo.longVersionCode.toInt()
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pkgInfo.versionCode
+                        }
+                    } catch (_: Exception) {
+                        // Package may disappear mid-scan; keep basic metadata.
+                    }
+
+                    val item = Arguments.createMap().apply {
+                        putString("package_name", packageInfo.packageName)
+                        putString("app_name", appName)
+                        putString("version_name", versionName)
+                        putInt("version_code", versionCode)
+                        putBoolean("is_system", isSystemApp)
+                        putBoolean("has_launcher", hasLauncher)
+                    }
+                    entries.add(Triple(appName.lowercase(), packageInfo.packageName.lowercase(), item))
+                }
+
+                val sorted = entries.sortedWith(compareBy<Triple<String, String, WritableMap>>({ it.first }, { it.second }))
+                val resultArray = Arguments.createArray()
+                for (entry in sorted) {
+                    resultArray.pushMap(entry.third)
+                }
+
+                promise.resolve(resultArray)
+            } catch (e: Exception) {
+                DebugLog.errorProduction("AppLauncherModule", "Failed to build installed apps inventory: ${e.message}")
+                promise.reject("ERROR_GET_APPS_INVENTORY", "Failed to build installed apps inventory: ${e.message}")
+            }
+        }
+    }
+
     @ReactMethod
     fun getPackageLabel(packageName: String, promise: Promise) {
         try {
