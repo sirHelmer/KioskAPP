@@ -23,6 +23,7 @@ import { ApiService, ActionResult } from './ApiService';
 import { getCloudCredentials, CloudCredentials } from './secureStorage';
 import { StorageService } from './storage';
 import ManagedAppInstaller from './ManagedAppInstaller';
+import { syncOfflineAssets } from './OfflineAssetsSync';
 
 const { HttpServerModule, WifiControlModule } = NativeModules;
 
@@ -235,6 +236,9 @@ class CloudCommandServiceClass {
     // Wi-Fi network on the tablet has no business being reachable from the LAN.
     if (cmd.type === 'add_wifi_network') {
       return this.saveWifiNetwork(cmd.params || {});
+    }
+    if (cmd.type === 'sync_offline_assets') {
+      return syncOfflineAssets(cmd.params || {});
     }
 
     const mapper = COMMAND_MAP[cmd.type];
