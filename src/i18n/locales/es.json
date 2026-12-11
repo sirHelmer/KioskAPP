@@ -416,7 +416,9 @@
       "onReturnScreenHint": "Mostrar la barra de estado en la pantalla 'Aplicación externa en ejecución'",
       "modeInfo": "Modo {{mode}}: la barra de estado aparece encima del contenido web",
       "webviewMode": "WebView",
-      "mediaPlayerMode": "Reproductor multimedia"
+      "mediaPlayerMode": "Reproductor multimedia",
+      "showHomeButton": "Botón Inicio (Kiosk)",
+      "showHomeButtonHint": "Muestra un botón de Inicio en la barra superior para volver de apps externas a la pantalla Kiosk sin PIN"
     },
     "zoom": {
       "title": "Zoom de la página web",

@@ -2043,6 +2043,7 @@ const KioskScreen: React.FC<KioskScreenProps> = ({ navigation }) => {
       const savedShowBluetooth = bool(K.STATUS_BAR_SHOW_BLUETOOTH, true);
       const savedShowVolume = bool(K.STATUS_BAR_SHOW_VOLUME, true);
       const savedShowTime = bool(K.STATUS_BAR_SHOW_TIME, true);
+      const savedShowHomeButton = bool(K.STATUS_BAR_SHOW_HOME_BUTTON, false);
       const savedStatusBarTheme = (str(K.STATUS_BAR_THEME) === 'light' ? 'light' : 'dark') as 'dark' | 'light';
 
       // #239: this MUST be applied before the URL. It drives allowFileAccess,
@@ -2103,6 +2104,7 @@ const KioskScreen: React.FC<KioskScreenProps> = ({ navigation }) => {
       setShowVolume(savedShowVolume);
       setShowTime(savedShowTime);
       setStatusBarTheme(savedStatusBarTheme);
+      OverlayServiceModule.setStatusBarShowHomeButton?.(savedShowHomeButton)?.catch(() => {});
 
       // Load external app settings
       const savedDisplayMode = (str(K.DISPLAY_MODE) ?? 'webview') as 'webview' | 'external_app' | 'media_player';

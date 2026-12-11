@@ -399,11 +399,12 @@ class MainActivity : ReactActivity() {
   private fun handleNavigationIntent(intent: Intent?) {
     val shouldNavigateToPin = intent?.getBooleanExtra("navigateToPin", false) == true
     val isVoluntary = intent?.getBooleanExtra("voluntaryReturn", false) == true
+    val isHomeReturn = intent?.getBooleanExtra("returnToKioskHome", false) == true
     
-    if (shouldNavigateToPin || isVoluntary) {
+    if (shouldNavigateToPin || isVoluntary || isHomeReturn) {
       // IMPORTANT: Mettre le flag AVANT tout traitement async
       blockAutoRelaunch = true
-      DebugLog.d("MainActivity", "handleNavigationIntent: set blockAutoRelaunch=true (pin=$shouldNavigateToPin, voluntary=$isVoluntary)")
+      DebugLog.d("MainActivity", "handleNavigationIntent: set blockAutoRelaunch=true (pin=$shouldNavigateToPin, voluntary=$isVoluntary, home=$isHomeReturn)")
     }
     // NOTE: navigateToPin event is sent directly by OverlayService via KioskModule.
     // No delayed duplicate send needed here - it caused double-navigation issues.

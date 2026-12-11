@@ -416,7 +416,9 @@
       "onReturnScreenHint": "Mostra la barra di stato nella schermata \"App esterna in esecuzione\"",
       "modeInfo": "Modalità {{mode}}: la barra di stato appare sopra il contenuto web",
       "webviewMode": "WebView",
-      "mediaPlayerMode": "Media player"
+      "mediaPlayerMode": "Media player",
+      "showHomeButton": "Pulsante Home (Kiosk)",
+      "showHomeButtonHint": "Mostra un pulsante Home nella barra di stato per tornare dalle app esterne alla schermata Kiosk senza PIN"
     },
     "zoom": {
       "title": "Zoom della pagina web",

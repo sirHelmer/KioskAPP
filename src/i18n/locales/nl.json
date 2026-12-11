@@ -416,7 +416,9 @@
       "onReturnScreenHint": "Statusbalk tonen op het scherm 'Externe app actief'",
       "modeInfo": "Modus {{mode}}: de statusbalk verschijnt boven de webinhoud",
       "webviewMode": "WebView",
-      "mediaPlayerMode": "Mediaspeler"
+      "mediaPlayerMode": "Mediaspeler",
+      "showHomeButton": "Home-knop (Kiosk)",
+      "showHomeButtonHint": "Toon een Home-knop in de statusbalk boven externe apps om zonder pincode terug te keren naar het Kiosk-scherm"
     },
     "zoom": {
       "title": "Zoom van webpagina",

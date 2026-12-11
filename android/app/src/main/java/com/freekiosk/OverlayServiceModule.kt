@@ -214,4 +214,18 @@ class OverlayServiceModule(reactContext: ReactApplicationContext) :
             promise.reject("ERROR", "Failed to set status bar items: ${e.message}")
         }
     }
+
+    @ReactMethod
+    fun setStatusBarShowHomeButton(enabled: Boolean, promise: Promise) {
+        try {
+            val prefs = reactApplicationContext.getSharedPreferences("FreeKioskSettings", android.content.Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("status_bar_show_home_button", enabled).apply()
+            OverlayService.updateStatusBarHomeButton(enabled)
+            DebugLog.d("OverlayServiceModule", "Set status bar Home button to: $enabled")
+            promise.resolve(true)
+        } catch (e: Exception) {
+            DebugLog.errorProduction("OverlayServiceModule", "Error setting status bar Home button: ${e.message}")
+            promise.reject("ERROR", "Failed to set status bar Home button: ${e.message}")
+        }
+    }
 }

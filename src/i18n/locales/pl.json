@@ -416,7 +416,9 @@
       "onReturnScreenHint": "Pokaż pasek stanu na ekranie „Aplikacja zewnętrzna działa”",
       "modeInfo": "Tryb {{mode}}: pasek stanu pojawia się nad treścią WWW",
       "webviewMode": "WebView",
-      "mediaPlayerMode": "Odtwarzacz multimediów"
+      "mediaPlayerMode": "Odtwarzacz multimediów",
+      "showHomeButton": "Przycisk Home (Kiosk)",
+      "showHomeButtonHint": "Wyświetl przycisk Home na pasku stanu nad zewnętrznymi aplikacjami, aby wrócić do ekranu Kiosk bez kodu PIN"
     },
     "zoom": {
       "title": "Powiększenie strony WWW",

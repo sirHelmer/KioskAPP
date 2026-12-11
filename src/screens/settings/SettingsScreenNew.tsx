@@ -156,6 +156,7 @@ const SettingsScreenNew: React.FC<SettingsScreenProps> = ({ navigation, route })
   const [showBluetooth, setShowBluetooth] = useState<boolean>(true);
   const [showVolume, setShowVolume] = useState<boolean>(true);
   const [showTime, setShowTime] = useState<boolean>(true);
+  const [showHomeButton, setShowHomeButton] = useState<boolean>(false);
   const [statusBarTheme, setStatusBarTheme] = useState<'dark' | 'light'>('dark');
   const [language, setLanguage] = useState<SupportedLanguage>('en');
   const [keyboardMode, setKeyboardMode] = useState<string>('default');
@@ -638,6 +639,7 @@ const SettingsScreenNew: React.FC<SettingsScreenProps> = ({ navigation, route })
     const savedShowBluetooth = await StorageService.getStatusBarShowBluetooth();
     const savedShowVolume = await StorageService.getStatusBarShowVolume();
     const savedShowTime = await StorageService.getStatusBarShowTime();
+    const savedShowHomeButton = await StorageService.getStatusBarShowHomeButton();
     const savedStatusBarTheme = await StorageService.getStatusBarTheme();
     // No choice stored yet: show the language actually in use (the device's), not English
     const savedLanguage = resolveSupportedLanguage((await StorageService.getLanguage()) ?? i18n.language);
@@ -722,6 +724,7 @@ const SettingsScreenNew: React.FC<SettingsScreenProps> = ({ navigation, route })
     setShowBluetooth(savedShowBluetooth);
     setShowVolume(savedShowVolume);
     setShowTime(savedShowTime);
+    setShowHomeButton(savedShowHomeButton);
     setStatusBarTheme(savedStatusBarTheme);
     setLanguage(savedLanguage);
     setBackButtonMode(savedBackButtonMode);
@@ -1727,6 +1730,7 @@ const SettingsScreenNew: React.FC<SettingsScreenProps> = ({ navigation, route })
     await StorageService.saveStatusBarShowBluetooth(showBluetooth);
     await StorageService.saveStatusBarShowVolume(showVolume);
     await StorageService.saveStatusBarShowTime(showTime);
+    await StorageService.saveStatusBarShowHomeButton(showHomeButton);
     await StorageService.saveStatusBarTheme(statusBarTheme);
     await StorageService.saveBackButtonMode(backButtonMode);
     const timerDelay = parseInt(backButtonTimerDelay, 10);
@@ -1883,6 +1887,7 @@ const SettingsScreenNew: React.FC<SettingsScreenProps> = ({ navigation, route })
         await OverlayServiceModule.setTestMode(backButtonMode === 'test');
         await OverlayServiceModule.setStatusBarEnabled(statusBarEnabled && statusBarOnOverlay);
         await OverlayServiceModule.setStatusBarItems(showBattery, showWifi, showBluetooth, showVolume, showTime);
+        await OverlayServiceModule.setStatusBarShowHomeButton?.(showHomeButton);
         
         // Restart OverlayService with new settings
         const finalTapCount = isNaN(tapCount) ? 5 : Math.max(2, Math.min(20, tapCount));
@@ -2352,6 +2357,8 @@ const SettingsScreenNew: React.FC<SettingsScreenProps> = ({ navigation, route })
             onShowVolumeChange={setShowVolume}
             showTime={showTime}
             onShowTimeChange={setShowTime}
+            showHomeButton={showHomeButton}
+            onShowHomeButtonChange={setShowHomeButton}
             statusBarTheme={statusBarTheme}
             onStatusBarThemeChange={(value) => {
               if (value === 'dark' || value === 'light') {

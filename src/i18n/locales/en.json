@@ -416,7 +416,9 @@
       "onReturnScreenHint": "Show status bar on the 'External App Running' screen",
       "modeInfo": "{{mode}} mode: Status bar appears above the web content",
       "webviewMode": "WebView",
-      "mediaPlayerMode": "Media Player"
+      "mediaPlayerMode": "Media Player",
+      "showHomeButton": "Home Button (Kiosk)",
+      "showHomeButtonHint": "Show a Home button in the overlay status bar to return from external apps to the Kiosk screen without PIN"
     },
     "zoom": {
       "title": "Web Page Zoom",

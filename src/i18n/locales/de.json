@@ -416,7 +416,9 @@
       "onReturnScreenHint": "Statusleiste auf dem Bildschirm \"Externe App läuft\" anzeigen",
       "modeInfo": "Modus {{mode}}: Die Statusleiste erscheint über dem Webinhalt",
       "webviewMode": "WebView",
-      "mediaPlayerMode": "Mediaplayer"
+      "mediaPlayerMode": "Mediaplayer",
+      "showHomeButton": "Home-Taste (Kiosk)",
+      "showHomeButtonHint": "Zeigt eine Home-Taste in der Statusleiste über externen Apps, um ohne PIN zur Kiosk-Ansicht zurückzukehren"
     },
     "zoom": {
       "title": "Zoom der Webseite",

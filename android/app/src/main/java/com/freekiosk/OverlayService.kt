@@ -64,6 +64,8 @@ class OverlayService : Service() {
         var showVolume = true
         @Volatile
         var showTime = true
+        @Volatile
+        var showHomeButton = false
 
         // Instance du service pour pouvoir mettre à jour le bouton
         @Volatile
@@ -85,6 +87,11 @@ class OverlayService : Service() {
             showBluetooth = bluetooth
             showVolume = volume
             showTime = time
+            instance?.recreateStatusBar()
+        }
+
+        fun updateStatusBarHomeButton(show: Boolean) {
+            showHomeButton = show
             instance?.recreateStatusBar()
         }
 
@@ -308,7 +315,8 @@ class OverlayService : Service() {
             showBluetooth = prefs.getBoolean("status_bar_show_bluetooth", true)
             showVolume = prefs.getBoolean("status_bar_show_volume", true)
             showTime = prefs.getBoolean("status_bar_show_time", true)
-            DebugLog.d("OverlayService", "Loaded settings - opacity: $buttonOpacity, status bar: $statusBarEnabled, items: B:$showBattery W:$showWifi BT:$showBluetooth V:$showVolume T:$showTime")
+            showHomeButton = prefs.getBoolean("status_bar_show_home_button", false)
+            DebugLog.d("OverlayService", "Loaded settings - opacity: $buttonOpacity, status bar: $statusBarEnabled, items: B:$showBattery W:$showWifi BT:$showBluetooth V:$showVolume T:$showTime H:$showHomeButton")
         } catch (e: Exception) {
             DebugLog.errorProduction("OverlayService", "Failed to load settings: ${e.message}")
             buttonOpacity = 0.0f
@@ -318,6 +326,7 @@ class OverlayService : Service() {
             showBluetooth = true
             showVolume = true
             showTime = true
+            showHomeButton = false
         }
     }
 
@@ -714,6 +723,35 @@ class OverlayService : Service() {
                 return Pair(container, textView)
             }
 
+            // Optional Kiosk Home button (returns from external app to Kiosk area without PIN)
+            if (showHomeButton) {
+                val homeBtn = TextView(this).apply {
+                    text = "⌂ Home"
+                    contentDescription = "Kiosk Home"
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(paddingPx, paddingPx / 4, paddingPx, paddingPx / 4)
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(Color.parseColor("#38FFFFFF"))
+                        cornerRadius = 6f * density
+                    }
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        DebugLog.d("OverlayService", "Status bar Home button clicked")
+                        returnToKioskHome()
+                    }
+                }
+                val homeParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    setMargins(0, 0, paddingPx, 0)
+                }
+                statusLayout.addView(homeBtn, homeParams)
+            }
+
             // Batterie (éclair si en charge + icône + pourcentage)
             val batteryContainer = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -817,7 +855,7 @@ class OverlayService : Service() {
             volumeContainer.addView(volumeText)
 
             // Spacer pour pousser l'heure à droite (seulement si on a des items à gauche OU à droite)
-            val hasLeftItems = showBattery || showWifi || showBluetooth
+            val hasLeftItems = showHomeButton || showBattery || showWifi || showBluetooth
             val hasRightItems = showVolume || showTime
             
             if (hasLeftItems && hasRightItems) {
@@ -1171,6 +1209,57 @@ class OverlayService : Service() {
             stopSelf()
         } catch (e: Exception) {
             DebugLog.errorProduction("OverlayService", "Error returning: ${e.message}")
+        }
+    }
+
+    /**
+     * Bring FreeKiosk back to the foreground (Kiosk home / Multi-App grid) without opening PIN/Settings.
+     */
+    private fun returnToKioskHome() {
+        try {
+            DebugLog.d("OverlayService", "returnToKioskHome() called")
+            MainActivity.blockAutoRelaunch = true
+            destroyOverlay()
+
+            try {
+                val params = Arguments.createMap().apply { putBoolean("voluntary", true) }
+                KioskModule.sendEventFromNative("onAppReturned", params)
+            } catch (e: Exception) {
+                DebugLog.errorProduction("OverlayService", "Failed to send onAppReturned for Home: ${e.message}")
+            }
+
+            try {
+                val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                for (task in am.appTasks) {
+                    if (task.taskInfo.baseActivity?.packageName == packageName) {
+                        task.moveToFront()
+                        val intent = Intent(this, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            putExtra("voluntaryReturn", true)
+                            putExtra("returnToKioskHome", true)
+                        }
+                        startActivity(intent)
+                        stopSelf()
+                        return
+                    }
+                }
+            } catch (e: Exception) {
+                DebugLog.errorProduction("OverlayService", "returnToKioskHome moveTaskToFront failed: ${e.message}")
+            }
+
+            val fallbackIntent = Intent(this, MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+                putExtra("voluntaryReturn", true)
+                putExtra("returnToKioskHome", true)
+            }
+            startActivity(fallbackIntent)
+            stopSelf()
+        } catch (e: Exception) {
+            DebugLog.errorProduction("OverlayService", "Error returning to Kiosk Home: ${e.message}")
         }
     }
 

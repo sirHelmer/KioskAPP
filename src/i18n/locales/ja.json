@@ -416,7 +416,9 @@
       "onReturnScreenHint": "「外部アプリを実行中」の画面にステータスバーを表示します",
       "modeInfo": "{{mode}}モード：ステータスバーはウェブコンテンツの上に表示されます",
       "webviewMode": "WebView",
-      "mediaPlayerMode": "メディアプレーヤー"
+      "mediaPlayerMode": "メディアプレーヤー",
+      "showHomeButton": "ホームボタン (Kiosk)",
+      "showHomeButtonHint": "外部アプリ上のステータスバーにPINなしでキオスク画面へ戻るホームボタンを表示します"
     },
     "zoom": {
       "title": "ウェブページのズーム",
