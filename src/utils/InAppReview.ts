@@ -1,5 +1,6 @@
 import { Clipboard, Linking, NativeModules } from 'react-native';
 import KioskModule from './KioskModule';
+import { APP_PACKAGE_ID } from './appPackage';
 
 const { InAppReviewModule } = NativeModules;
 
@@ -10,7 +11,7 @@ const { InAppReviewModule } = NativeModules;
  */
 export const IS_PLAY_STORE_BUILD: boolean = InAppReviewModule?.PLAY_STORE_BUILD === true;
 
-const PACKAGE_NAME = 'com.freekiosk';
+const PACKAGE_NAME = APP_PACKAGE_ID;
 export const PLAY_STORE_APP_URL = `market://details?id=${PACKAGE_NAME}`;
 export const PLAY_STORE_WEB_URL = `https://play.google.com/store/apps/details?id=${PACKAGE_NAME}`;
 export const SUPPORT_ADDRESS = 'support@freekiosk.app';

@@ -11,9 +11,10 @@ import { StyleSheet, Text } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { Colors, Spacing } from '../../theme';
 import OverlayPermissionModule from '../../utils/OverlayPermissionModule';
+import { APP_PACKAGE_ID } from '../../utils/appPackage';
 import SettingsInfoBox from './SettingsInfoBox';
 
-export const OVERLAY_GRANT_COMMAND = 'adb shell appops set com.freekiosk SYSTEM_ALERT_WINDOW allow';
+export const OVERLAY_GRANT_COMMAND = `adb shell appops set ${APP_PACKAGE_ID} SYSTEM_ALERT_WINDOW allow`;
 
 const TvBootPermissionNotice: React.FC = () => {
   const { t } = useTranslation();

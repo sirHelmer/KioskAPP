@@ -23,6 +23,7 @@ import { mqttClient } from '../utils/MqttModule';
 import { getSecureMqttPassword, saveSecureMqttPassword } from '../utils/secureStorage';
 import { ApiService } from '../utils/ApiService';
 import KioskModule from '../utils/KioskModule';
+import { APP_PACKAGE_ID } from '../utils/appPackage';
 import { useTranslation } from 'react-i18next';
 
 interface MqttSettingsSectionProps {
@@ -615,7 +616,7 @@ export const MqttSettingsSection: React.FC<MqttSettingsSectionProps> = ({
                 {t('components.mqtt.dozeAdbHint')}
               </Text>
               <Text style={styles.dozeCommand}>
-                adb shell dumpsys deviceidle whitelist +com.freekiosk
+                adb shell dumpsys deviceidle whitelist +{APP_PACKAGE_ID}
               </Text>
             </View>
           )}
