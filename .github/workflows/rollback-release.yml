@@ -1,0 +1,274 @@
+name: Emergencia — Forward-Rollback de Producao
+
+on:
+  workflow_dispatch:
+    inputs:
+      stable_ref:
+        description: 'Tag ou commit estavel para restaurar (ex.: v2.1.1-beta.1)'
+        required: true
+        type: string
+      new_version_code:
+        description: 'Novo versionCode inteiro MAIOR que o atual em producao (ex.: 58)'
+        required: true
+        type: string
+      new_version_name:
+        description: 'Nome da nova versao de rollback (ex.: 2.1.2-rollback)'
+        required: true
+        type: string
+      reason:
+        description: 'Motivo do rollback de emergencia (registrado na Release)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  validate-rollback:
+    name: Validar Referencia Estavel e versionCode
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      stable_sha: ${{ steps.check.outputs.stable_sha }}
+      version_code: ${{ steps.check.outputs.version_code }}
+      version_name: ${{ steps.check.outputs.version_name }}
+      tag: ${{ steps.check.outputs.tag }}
+
+    steps:
+      - name: Validate mandatory signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          MISSING=""
+          [ -z "$KEYSTORE_BASE64" ] && MISSING="$MISSING KEYSTORE_BASE64"
+          [ -z "$KEYSTORE_PASSWORD" ] && MISSING="$MISSING KEYSTORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && MISSING="$MISSING KEY_ALIAS"
+          [ -z "$KEY_PASSWORD" ] && MISSING="$MISSING KEY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Secrets de assinatura ausentes:$MISSING. O rollback precisa usar a mesma keystore de producao."
+            exit 1
+          fi
+
+      - name: Checkout stable_ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.stable_ref }}
+
+      - name: Validate versionCode and versionName
+        id: check
+        env:
+          NEW_CODE: ${{ inputs.new_version_code }}
+          RAW_NAME: ${{ inputs.new_version_name }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          NEW_CODE="$(printf '%s' "$NEW_CODE" | tr -d '[:space:]')"
+          if ! printf '%s' "$NEW_CODE" | grep -Eq '^[0-9]+$' || [ "$NEW_CODE" -le 0 ]; then
+            echo "::error::new_version_code deve ser um inteiro positivo."
+            exit 1
+          fi
+          CURRENT_CODE="$(grep -E '^[[:space:]]*versionCode[[:space:]]+[0-9]+' android/app/build.gradle | head -n 1 | awk '{print $2}')"
+          if [ -z "$CURRENT_CODE" ]; then
+            echo "::error::Nao foi possivel ler versionCode em android/app/build.gradle"
+            exit 1
+          fi
+          if [ "$NEW_CODE" -le "$CURRENT_CODE" ]; then
+            echo "::error::new_version_code ($NEW_CODE) precisa ser ESTRITAMENTE MAIOR que o versionCode do stable_ref ($CURRENT_CODE) e da versao com bug em producao para o Android aceitar o update sem INSTALL_FAILED_VERSION_DOWNGRADE."
+            exit 1
+          fi
+          CLEAN_NAME="$(printf '%s' "$RAW_NAME" | tr -d '[:space:]')"
+          CLEAN_NAME="${CLEAN_NAME#v}"
+          if ! printf '%s' "$CLEAN_NAME" | grep -Eq '^[0-9A-Za-z._-]+$'; then
+            echo "::error::new_version_name invalido: $CLEAN_NAME"
+            exit 1
+          fi
+          if [ -z "$(printf '%s' "$REASON" | tr -d '[:space:]')" ]; then
+            echo "::error::Informe o motivo do rollback."
+            exit 1
+          fi
+          STABLE_SHA="$(git rev-parse HEAD)"
+          echo "stable_sha=$STABLE_SHA" >> "$GITHUB_OUTPUT"
+          echo "version_code=$NEW_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$CLEAN_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=v$CLEAN_NAME" >> "$GITHUB_OUTPUT"
+
+  build-rollback-apks:
+    name: Compilar Rollback Assinado (${{ matrix.variant }})
+    needs: validate-rollback
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            gradle_args: ''
+            apk_suffix: ''
+          - variant: cloudprovi
+            gradle_args: '-Pcloudprovi'
+            apk_suffix: '-cloudprovi'
+
+    steps:
+      - name: Checkout stable_ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.stable_ref }}
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Bump versionCode and versionName in runner workspace
+        env:
+          NEW_CODE: ${{ needs.validate-rollback.outputs.version_code }}
+          NEW_NAME: ${{ needs.validate-rollback.outputs.version_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const file = "android/app/build.gradle";
+            let content = fs.readFileSync(file, "utf8");
+            const codeRegex = /(\bversionCode\s+)\d+/;
+            const nameRegex = /(\bversionName\s+")[^"]+(")/;
+            if (!codeRegex.test(content) || !nameRegex.test(content)) {
+              throw new Error("Could not find versionCode/versionName in android/app/build.gradle");
+            }
+            content = content
+              .replace(codeRegex, `$1${process.env.NEW_CODE}`)
+              .replace(nameRegex, `$1${process.env.NEW_NAME}$2`);
+            fs.writeFileSync(file, content);
+          '
+
+      - name: Configure mandatory release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          sed 's/^org\.gradle\.daemon=true$/org.gradle.daemon=false/' android/gradle.properties.template > android/gradle.properties
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/kioskapp-release.keystore"
+          chmod 600 "$RUNNER_TEMP/kioskapp-release.keystore"
+          KEYSTORE_PATH="$RUNNER_TEMP/kioskapp-release.keystore" node -e '
+            const fs = require("fs");
+            const esc = (v) => String(v).replace(/\\/g, "\\\\").replace(/\r|\n/g, "");
+            const lines = [
+              "",
+              `FREEKIOSK_UPLOAD_STORE_FILE=${esc(process.env.KEYSTORE_PATH)}`,
+              `FREEKIOSK_UPLOAD_STORE_PASSWORD=${esc(process.env.KEYSTORE_PASSWORD)}`,
+              `FREEKIOSK_UPLOAD_KEY_ALIAS=${esc(process.env.KEY_ALIAS)}`,
+              `FREEKIOSK_UPLOAD_KEY_PASSWORD=${esc(process.env.KEY_PASSWORD)}`
+            ].join("\n") + "\n";
+            fs.appendFileSync("android/gradle.properties", lines);
+          '
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Build rollback release APK (${{ matrix.variant }})
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease ${{ matrix.gradle_args }} --no-daemon
+
+      - name: Verify APK signature (reject debug certificate)
+        env:
+          TAG: ${{ needs.validate-rollback.outputs.tag }}
+          APK_SUFFIX: ${{ matrix.apk_suffix }}
+        run: |
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner nao encontrado em $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          CERTS="$("$APKSIGNER" verify --print-certs "$APK_SRC")"
+          echo "$CERTS"
+          if printf '%s' "$CERTS" | grep -q 'CN=Android Debug'; then
+            echo "::error::O APK de rollback foi assinado com certificado de debug! Abortando."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/rollback-assets"
+          OUT_NAME="KioskApp-${TAG}${APK_SUFFIX}.apk"
+          cp "$APK_SRC" "$RUNNER_TEMP/rollback-assets/$OUT_NAME"
+          (cd "$RUNNER_TEMP/rollback-assets" && sha256sum "$OUT_NAME" > "${OUT_NAME}.sha256")
+
+      - name: Upload rollback asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: rollback-${{ matrix.variant }}
+          path: ${{ runner.temp }}/rollback-assets/*
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Cleanup sensitive files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/kioskapp-release.keystore" android/gradle.properties
+
+  publish-rollback-release:
+    name: Publicar Release de Rollback
+    needs: [validate-rollback, build-rollback-apks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download rollback assets
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/all-assets
+          merge-multiple: true
+
+      - name: Consolidate SHA256SUMS and prepare rollback notes
+        env:
+          TAG: ${{ needs.validate-rollback.outputs.tag }}
+          STABLE_REF: ${{ inputs.stable_ref }}
+          STABLE_SHA: ${{ needs.validate-rollback.outputs.stable_sha }}
+          VERSION_CODE: ${{ needs.validate-rollback.outputs.version_code }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          cd "$RUNNER_TEMP/all-assets"
+          cat *.sha256 > SHA256SUMS.txt
+          rm -f *.sha256
+          {
+            echo "## Forward-Rollback de Emergencia — KioskApp ${TAG}"
+            echo ""
+            echo "- **Codigo restaurado de:** \`${STABLE_REF}\` (\`${STABLE_SHA}\`)"
+            echo "- **Novo \`versionCode\`:** \`${VERSION_CODE}\`"
+            echo "- **Motivo:** ${REASON}"
+            echo ""
+            echo "### Como aplicar nos tablets"
+            echo "1. **Via Kiosk Cloud (recomendado):** suba \`KioskApp-${TAG}.apk\` em **Pacotes** (ou utilize o comando \`check_self_update\`) e envie \`install_apk\` inicialmente para o grupo Piloto antes de liberar para toda a frota."
+            echo "2. **Provisionamento QR Zero-Touch:** utilize \`KioskApp-${TAG}-cloudprovi.apk\`."
+          } > "$RUNNER_TEMP/rollback-body.md"
+
+      - name: Publish GitHub Rollback Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ needs.validate-rollback.outputs.tag }}
+          target_commitish: ${{ needs.validate-rollback.outputs.stable_sha }}
+          name: Rollback ${{ needs.validate-rollback.outputs.tag }} (from ${{ inputs.stable_ref }})
+          prerelease: false
+          generate_release_notes: false
+          body_path: ${{ runner.temp }}/rollback-body.md
+          files: |
+            ${{ runner.temp }}/all-assets/KioskApp-*.apk
+            ${{ runner.temp }}/all-assets/SHA256SUMS.txt

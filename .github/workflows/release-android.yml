@@ -1,0 +1,273 @@
+name: Release — Publicar APKs Assinados
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Tag da release (ex.: v2.1.2 ou v2.1.2-beta.1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Marcar como pre-release (beta)?'
+        required: false
+        type: boolean
+        default: false
+      release_notes:
+        description: 'Notas adicionais da release (opcional)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  validate-and-test:
+    name: Validar Secrets, Tag e Testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+
+    steps:
+      - name: Validate mandatory signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          MISSING=""
+          [ -z "$KEYSTORE_BASE64" ] && MISSING="$MISSING KEYSTORE_BASE64"
+          [ -z "$KEYSTORE_PASSWORD" ] && MISSING="$MISSING KEYSTORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && MISSING="$MISSING KEY_ALIAS"
+          [ -z "$KEY_PASSWORD" ] && MISSING="$MISSING KEY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Secrets de assinatura ausentes:$MISSING. Configure-os em Settings > Secrets and variables > Actions antes de publicar uma Release."
+            exit 1
+          fi
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+          else
+            TAG="$INPUT_TAG"
+          fi
+          TAG="$(printf '%s' "$TAG" | tr -d '[:space:]')"
+          if [ -z "$TAG" ]; then
+            echo "::error::tag_name nao pode estar vazio."
+            exit 1
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) TAG="v$TAG" ;;
+          esac
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z._-]+)?$'; then
+            echo "::error::Formato de tag invalido: $TAG (esperado ex.: v2.1.2 ou v2.1.2-beta.1)."
+            exit 1
+          fi
+          IS_PRE="false"
+          if [ "$INPUT_PRERELEASE" = "true" ] || printf '%s' "$TAG" | grep -q '-'; then
+            IS_PRE="true"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run JS checks (lint, typecheck, jest)
+        run: |
+          npm run lint
+          npm run typecheck
+          npm test -- --watchAll=false
+
+      - name: Prepare android/gradle.properties and run JVM unit tests
+        run: |
+          sed 's/^org\.gradle\.daemon=true$/org.gradle.daemon=false/' android/gradle.properties.template > android/gradle.properties
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          chmod +x android/gradlew
+          (cd android && ./gradlew testDebugUnitTest --no-daemon)
+
+  build-signed-apks:
+    name: Build Assinado (${{ matrix.variant }})
+    needs: validate-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            gradle_args: ''
+            apk_suffix: ''
+          - variant: cloudprovi
+            gradle_args: '-Pcloudprovi'
+            apk_suffix: '-cloudprovi'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Configure mandatory release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          sed 's/^org\.gradle\.daemon=true$/org.gradle.daemon=false/' android/gradle.properties.template > android/gradle.properties
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/kioskapp-release.keystore"
+          chmod 600 "$RUNNER_TEMP/kioskapp-release.keystore"
+          KEYSTORE_PATH="$RUNNER_TEMP/kioskapp-release.keystore" node -e '
+            const fs = require("fs");
+            const esc = (v) => String(v).replace(/\\/g, "\\\\").replace(/\r|\n/g, "");
+            const lines = [
+              "",
+              `FREEKIOSK_UPLOAD_STORE_FILE=${esc(process.env.KEYSTORE_PATH)}`,
+              `FREEKIOSK_UPLOAD_STORE_PASSWORD=${esc(process.env.KEYSTORE_PASSWORD)}`,
+              `FREEKIOSK_UPLOAD_KEY_ALIAS=${esc(process.env.KEY_ALIAS)}`,
+              `FREEKIOSK_UPLOAD_KEY_PASSWORD=${esc(process.env.KEY_PASSWORD)}`
+            ].join("\n") + "\n";
+            fs.appendFileSync("android/gradle.properties", lines);
+          '
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Build release APK (${{ matrix.variant }})
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease ${{ matrix.gradle_args }} --no-daemon
+
+      - name: Verify APK signature (reject debug certificate)
+        env:
+          TAG: ${{ needs.validate-and-test.outputs.tag }}
+          APK_SUFFIX: ${{ matrix.apk_suffix }}
+        run: |
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner nao encontrado em $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          CERTS="$("$APKSIGNER" verify --print-certs "$APK_SRC")"
+          echo "$CERTS"
+          if printf '%s' "$CERTS" | grep -q 'CN=Android Debug'; then
+            echo "::error::O APK foi assinado com o certificado de debug! Abortando release."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/release-assets"
+          OUT_NAME="KioskApp-${TAG}${APK_SUFFIX}.apk"
+          cp "$APK_SRC" "$RUNNER_TEMP/release-assets/$OUT_NAME"
+          (cd "$RUNNER_TEMP/release-assets" && sha256sum "$OUT_NAME" > "${OUT_NAME}.sha256")
+
+      - name: Upload temporary release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.variant }}
+          path: ${{ runner.temp }}/release-assets/*
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Cleanup sensitive files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/kioskapp-release.keystore" android/gradle.properties
+
+  publish-release:
+    name: Publicar Release no GitHub
+    needs: [validate-and-test, build-signed-apks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download built release assets
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/all-assets
+          merge-multiple: true
+
+      - name: Consolidate SHA256SUMS and prepare release notes
+        env:
+          TAG: ${{ needs.validate-and-test.outputs.tag }}
+          EXTRA_NOTES: ${{ inputs.release_notes }}
+        run: |
+          cd "$RUNNER_TEMP/all-assets"
+          cat *.sha256 > SHA256SUMS.txt
+          rm -f *.sha256
+          {
+            echo "## KioskApp ${TAG}"
+            echo ""
+            echo "### Qual APK escolher?"
+            echo "- **\`KioskApp-${TAG}.apk\` (Padrao / Completo):** usar na instalacao inicial via **ADB**, atualizacao OTA via **Kiosk Cloud** e auto-update via **GitHub Releases** (inclui \`AccessibilityService\`)."
+            echo "- **\`KioskApp-${TAG}-cloudprovi.apk\`:** usar somente no provisionamento via **QR Code / Setup Wizard** onde o Google Play Protect bloqueia APKs sideloaded com \`AccessibilityService\`."
+            if [ -n "$EXTRA_NOTES" ]; then
+              echo ""
+              echo "### Notas desta versao"
+              printf '%s\n' "$EXTRA_NOTES"
+            fi
+          } > "$RUNNER_TEMP/release-body.md"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ needs.validate-and-test.outputs.tag }}
+          name: KioskApp ${{ needs.validate-and-test.outputs.tag }}
+          prerelease: ${{ needs.validate-and-test.outputs.is_prerelease == 'true' }}
+          generate_release_notes: true
+          body_path: ${{ runner.temp }}/release-body.md
+          files: |
+            ${{ runner.temp }}/all-assets/KioskApp-*.apk
+            ${{ runner.temp }}/all-assets/SHA256SUMS.txt
