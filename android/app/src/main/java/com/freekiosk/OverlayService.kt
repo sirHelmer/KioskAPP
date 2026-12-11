@@ -987,7 +987,7 @@ class OverlayService : Service() {
                     contentDescription = description
                     setTextColor(Color.WHITE)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-                    gravity = Gravity.CENTER
+                    this.gravity = Gravity.CENTER
                     isClickable = true
                     isFocusable = false
                     setOnClickListener { onClick() }
