@@ -247,6 +247,9 @@ class CloudCommandServiceClass {
     if (cmd.type === 'open_play_store') {
       return this.openPlayStore(cmd.params || {});
     }
+    if (cmd.type === 'check_self_update') {
+      return this.checkSelfUpdate(cmd.id, cmd.params || {});
+    }
 
     const mapper = COMMAND_MAP[cmd.type];
     if (!mapper) {
@@ -404,6 +407,89 @@ class CloudCommandServiceClass {
         verified: true,
       },
     };
+  }
+
+  /**
+   * Check GitHub Releases for a newer KioskApp build and optionally trigger silent self-update.
+   */
+  private async checkSelfUpdate(
+    commandId: string,
+    params: Record<string, unknown>,
+  ): Promise<ActionResult> {
+    const updateModule = NativeModules?.UpdateModule;
+    if (!updateModule) {
+      return { ok: false, error: 'UpdateModule is unavailable' };
+    }
+    if (updateModule.ENABLE_SELF_UPDATE === false) {
+      return { ok: false, error: 'Self-update is disabled in this build' };
+    }
+
+    const includeBeta = params.include_beta === true;
+    const force = params.force === true;
+    const autoInstall = params.auto_install !== false;
+
+    try {
+      const current = await updateModule.getCurrentVersion();
+      const latest = await updateModule.checkForUpdatesWithChannel(includeBeta);
+
+      const normalize = (v: unknown): string =>
+        typeof v === 'string' ? v.trim().replace(/^v/i, '') : '';
+
+      const currentVersion = normalize(current?.versionName);
+      const latestVersion = normalize(latest?.version);
+
+      if (!latestVersion || !latest?.downloadUrl) {
+        return { ok: false, error: 'Latest release metadata is incomplete' };
+      }
+
+      if (!force && currentVersion && currentVersion === latestVersion) {
+        return {
+          ok: true,
+          result: {
+            updated: false,
+            updateAvailable: false,
+            currentVersion,
+            latestVersion,
+            isPrerelease: Boolean(latest.isPrerelease),
+          },
+        };
+      }
+
+      if (!autoInstall) {
+        return {
+          ok: true,
+          result: {
+            updated: false,
+            updateAvailable: true,
+            currentVersion,
+            latestVersion,
+            downloadUrl: latest.downloadUrl,
+            isPrerelease: Boolean(latest.isPrerelease),
+            autoInstall: false,
+          },
+        };
+      }
+
+      await StorageService.saveInflightCommand({
+        commandId,
+        type: 'check_self_update',
+        killsProcess: true,
+      });
+
+      await updateModule.downloadAndInstall(latest.downloadUrl, latestVersion);
+      return {
+        ok: true,
+        result: {
+          updated: true,
+          currentVersion,
+          latestVersion,
+          downloadUrl: latest.downloadUrl,
+          isPrerelease: Boolean(latest.isPrerelease),
+        },
+      };
+    } catch (error: any) {
+      return { ok: false, error: error?.message ?? String(error) };
+    }
   }
 
   /**
