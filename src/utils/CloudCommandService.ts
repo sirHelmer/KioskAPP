@@ -25,6 +25,7 @@ import { StorageService } from './storage';
 import ManagedAppInstaller from './ManagedAppInstaller';
 import { APP_PACKAGE_ID } from './appPackage';
 import { invalidateInstalledAppsInventory } from './InstalledAppsInventory';
+import { syncOfflineAssets } from './OfflineAssetsSync';
 
 const { HttpServerModule, WifiControlModule } = NativeModules;
 
@@ -249,6 +250,9 @@ class CloudCommandServiceClass {
     }
     if (cmd.type === 'check_self_update') {
       return this.checkSelfUpdate(cmd.id, cmd.params || {});
+    }
+    if (cmd.type === 'sync_offline_assets') {
+      return syncOfflineAssets(cmd.params || {});
     }
 
     const mapper = COMMAND_MAP[cmd.type];
