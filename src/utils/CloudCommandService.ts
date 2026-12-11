@@ -237,6 +237,9 @@ class CloudCommandServiceClass {
     if (cmd.type === 'add_wifi_network') {
       return this.saveWifiNetwork(cmd.params || {});
     }
+    if (cmd.type === 'uninstall_apk') {
+      return this.uninstallApk(cmd.params || {});
+    }
 
     const mapper = COMMAND_MAP[cmd.type];
     if (!mapper) {
@@ -250,6 +253,35 @@ class CloudCommandServiceClass {
       const native = await this.tryNative(command, params);
       if (native) return native;
       return await ApiService.executeAction(command, params);
+    } catch (error: any) {
+      return { ok: false, error: error?.message ?? String(error) };
+    }
+  }
+
+  /**
+   * Silently uninstall a third-party package in Device Owner mode.
+   * Blocks empty/invalid identifiers and the kiosk app's own package.
+   */
+  private async uninstallApk(params: Record<string, any>): Promise<ActionResult> {
+    const raw =
+      typeof params.package_name === 'string'
+        ? params.package_name
+        : typeof params.packageName === 'string'
+          ? params.packageName
+          : '';
+    const packageName = raw.trim();
+    if (!packageName || !/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(packageName)) {
+      return { ok: false, error: 'Invalid or missing package_name for uninstall_apk' };
+    }
+    if (packageName === OWN_PACKAGE) {
+      return { ok: false, error: `Cannot uninstall own kiosk package (${OWN_PACKAGE})` };
+    }
+    try {
+      const result = await ManagedAppInstaller.uninstallPackage(packageName);
+      return {
+        ok: true,
+        result: { status: result?.status ?? 'success', package: result?.package ?? packageName },
+      };
     } catch (error: any) {
       return { ok: false, error: error?.message ?? String(error) };
     }

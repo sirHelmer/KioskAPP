@@ -5,19 +5,22 @@
  */
 import { NativeModules } from 'react-native';
 
-const { ManagedAppInstaller: Native } = NativeModules;
-
 export interface ManagedInstallResult {
   status: string;
   package: string;
 }
 
+function getNativeInstaller() {
+  return NativeModules?.ManagedAppInstaller;
+}
+
 export const ManagedAppInstaller = {
   /** Whether silent install is possible (Device Owner mode). */
   async isDeviceOwner(): Promise<boolean> {
-    if (!Native?.isDeviceOwner) return false;
+    const nativeModule = getNativeInstaller();
+    if (!nativeModule?.isDeviceOwner) return false;
     try {
-      return await Native.isDeviceOwner();
+      return await nativeModule.isDeviceOwner();
     } catch {
       return false;
     }
@@ -32,10 +35,23 @@ export const ManagedAppInstaller = {
     authToken: string | null,
     expectedPackage: string | null,
   ): Promise<ManagedInstallResult> {
-    if (!Native?.installFromUrl) {
+    const nativeModule = getNativeInstaller();
+    if (!nativeModule?.installFromUrl) {
       return Promise.reject(new Error('ManagedAppInstaller native module unavailable'));
     }
-    return Native.installFromUrl(url, authToken, expectedPackage);
+    return nativeModule.installFromUrl(url, authToken, expectedPackage);
+  },
+
+  /**
+   * Silently uninstall a managed third-party package via PackageInstaller.
+   * Requires Device Owner mode.
+   */
+  uninstallPackage(packageName: string): Promise<ManagedInstallResult> {
+    const nativeModule = getNativeInstaller();
+    if (!nativeModule?.uninstallPackage) {
+      return Promise.reject(new Error('ManagedAppInstaller.uninstallPackage native module unavailable'));
+    }
+    return nativeModule.uninstallPackage(packageName);
   },
 };
 

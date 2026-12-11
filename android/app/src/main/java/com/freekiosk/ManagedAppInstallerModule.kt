@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.os.Build
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -35,7 +36,17 @@ class ManagedAppInstallerModule(reactContext: ReactApplicationContext) :
     companion object {
         private const val TAG = "ManagedAppInstaller"
         private const val INSTALL_ACTION = "com.freekiosk.MANAGED_APP_INSTALL_RESULT"
+        private const val UNINSTALL_ACTION = "com.freekiosk.MANAGED_APP_UNINSTALL_RESULT"
         private const val MIN_APK_BYTES = 50_000L // anything smaller is almost certainly an HTML error page
+        private val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")
+        private val PROTECTED_PACKAGES = setOf(
+            "android",
+            "com.android.systemui",
+            "com.android.settings",
+            "com.android.vending",
+            "com.google.android.gms",
+            "com.android.providers.settings",
+        )
     }
 
     @ReactMethod
@@ -224,6 +235,97 @@ class ManagedAppInstallerModule(reactContext: ReactApplicationContext) :
         val pendingIntent = PendingIntent.getBroadcast(context, sessionId, intent, flags)
         session.commit(pendingIntent.intentSender)
         session.close()
+    }
+
+    /**
+     * Silently uninstall [packageName] via PackageInstaller (requires Device Owner).
+     * Refuses own package and core protected system packages.
+     */
+    @ReactMethod
+    fun uninstallPackage(packageName: String, promise: Promise) {
+        Thread {
+            try {
+                val context = reactApplicationContext
+                val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                if (!dpm.isDeviceOwnerApp(context.packageName)) {
+                    promise.reject(
+                        "NOT_DEVICE_OWNER",
+                        "Silent uninstall requires Device Owner mode.",
+                    )
+                    return@Thread
+                }
+
+                val target = packageName.trim()
+                if (target.isEmpty() || !PACKAGE_NAME_REGEX.matches(target)) {
+                    promise.reject("BAD_PACKAGE", "Invalid package name.")
+                    return@Thread
+                }
+
+                if (target == context.packageName || target in PROTECTED_PACKAGES) {
+                    promise.reject(
+                        "PROTECTED_PACKAGE",
+                        "Refusing to uninstall protected or own package: $target",
+                    )
+                    return@Thread
+                }
+
+                try {
+                    context.packageManager.getPackageInfo(target, 0)
+                } catch (_: PackageManager.NameNotFoundException) {
+                    promise.reject("PACKAGE_NOT_FOUND", "Package is not installed: $target")
+                    return@Thread
+                }
+
+                val action = "$UNINSTALL_ACTION.${System.currentTimeMillis()}.${target.hashCode()}"
+                val settled = AtomicBoolean(false)
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(c: Context?, intent: Intent?) {
+                        if (!settled.compareAndSet(false, true)) return
+                        try { context.unregisterReceiver(this) } catch (_: Exception) {}
+
+                        val status = intent?.getIntExtra(
+                            PackageInstaller.EXTRA_STATUS,
+                            PackageInstaller.STATUS_FAILURE,
+                        ) ?: PackageInstaller.STATUS_FAILURE
+                        val message = intent?.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
+
+                        if (status == PackageInstaller.STATUS_SUCCESS) {
+                            val result = Arguments.createMap().apply {
+                                putString("status", "success")
+                                putString("package", target)
+                            }
+                            promise.resolve(result)
+                        } else {
+                            promise.reject("UNINSTALL_FAILED", "Uninstall failed (status $status): $message")
+                        }
+                    }
+                }
+
+                val filter = IntentFilter(action)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    context.registerReceiver(receiver, filter)
+                }
+
+                val intent = Intent(action).setPackage(context.packageName)
+                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_MUTABLE
+                } else {
+                    0
+                }
+                val pendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    target.hashCode(),
+                    intent,
+                    flags,
+                )
+                context.packageManager.packageInstaller.uninstall(target, pendingIntent.intentSender)
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "Uninstall error: ${e.message}", e)
+                promise.reject("UNINSTALL_ERROR", e.message ?: "Unknown uninstall error", e)
+            }
+        }.start()
     }
 
     @ReactMethod
