@@ -65,6 +65,8 @@ interface DisplayTabProps {
   onShowVolumeChange: (value: boolean) => void;
   showTime: boolean;
   onShowTimeChange: (value: boolean) => void;
+  showHomeButton: boolean;
+  onShowHomeButtonChange: (value: boolean) => void;
   statusBarTheme: 'dark' | 'light';
   onStatusBarThemeChange: (value: string) => void;
   
@@ -186,6 +188,8 @@ const DisplayTab: React.FC<DisplayTabProps> = ({
   onShowVolumeChange,
   showTime,
   onShowTimeChange,
+  showHomeButton,
+  onShowHomeButtonChange,
   statusBarTheme,
   onStatusBarThemeChange,
   keyboardMode,
@@ -944,6 +948,14 @@ const DisplayTab: React.FC<DisplayTabProps> = ({
                 icon="clock-outline"
                 value={showTime}
                 onValueChange={onShowTimeChange}
+              />
+
+              <SettingsSwitch
+                label={t('display.statusBar.showHomeButton')}
+                hint={t('display.statusBar.showHomeButtonHint')}
+                icon="home"
+                value={showHomeButton}
+                onValueChange={onShowHomeButtonChange}
               />
             </View>
 

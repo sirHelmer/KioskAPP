@@ -416,7 +416,9 @@
       "onReturnScreenHint": "在“外部应用正在运行”界面上显示状态栏",
       "modeInfo": "当前模式（{{mode}}）：状态栏显示在网页内容上方",
       "webviewMode": "WebView",
-      "mediaPlayerMode": "媒体播放器"
+      "mediaPlayerMode": "媒体播放器",
+      "showHomeButton": "主页按钮 (Kiosk)",
+      "showHomeButtonHint": "在外部应用顶部状态栏显示主页按钮，无需PIN即可返回Kiosk界面"
     },
     "zoom": {
       "title": "网页缩放",

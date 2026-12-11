@@ -62,6 +62,7 @@ export const KEYS = {
   STATUS_BAR_SHOW_BLUETOOTH: '@kiosk_status_bar_show_bluetooth',
   STATUS_BAR_SHOW_VOLUME: '@kiosk_status_bar_show_volume',
   STATUS_BAR_SHOW_TIME: '@kiosk_status_bar_show_time',
+  STATUS_BAR_SHOW_HOME_BUTTON: '@kiosk_status_bar_show_home_button',
   STATUS_BAR_THEME: '@kiosk_status_bar_theme',
   LANGUAGE: '@kiosk_language',
   EXTERNAL_APP_TEST_MODE: '@kiosk_external_app_test_mode',
@@ -619,6 +620,7 @@ export const StorageService = {
         KEYS.STATUS_BAR_SHOW_BLUETOOTH,
         KEYS.STATUS_BAR_SHOW_VOLUME,
         KEYS.STATUS_BAR_SHOW_TIME,
+        KEYS.STATUS_BAR_SHOW_HOME_BUTTON,
         KEYS.STATUS_BAR_THEME,
         KEYS.EXTERNAL_APP_TEST_MODE,
         KEYS.BACK_BUTTON_MODE,
@@ -1572,6 +1574,24 @@ export const StorageService = {
     } catch (error) {
       console.error('Error getting status bar show time:', error);
       return true;
+    }
+  },
+
+  saveStatusBarShowHomeButton: async (value: boolean): Promise<void> => {
+    try {
+      await AsyncStorage.setItem(KEYS.STATUS_BAR_SHOW_HOME_BUTTON, JSON.stringify(value));
+    } catch (error) {
+      console.error('Error saving status bar show home button:', error);
+    }
+  },
+
+  getStatusBarShowHomeButton: async (): Promise<boolean> => {
+    try {
+      const value = await AsyncStorage.getItem(KEYS.STATUS_BAR_SHOW_HOME_BUTTON);
+      return value === null ? false : JSON.parse(value);
+    } catch (error) {
+      console.error('Error getting status bar show home button:', error);
+      return false;
     }
   },
 
@@ -4160,6 +4180,7 @@ export const StorageService = {
           showBluetooth: bool(KEYS.STATUS_BAR_SHOW_BLUETOOTH, true),
           showVolume: bool(KEYS.STATUS_BAR_SHOW_VOLUME, true),
           showTime: bool(KEYS.STATUS_BAR_SHOW_TIME, true),
+          showHomeButton: bool(KEYS.STATUS_BAR_SHOW_HOME_BUTTON, false),
           theme: str(KEYS.STATUS_BAR_THEME, 'dark'),
         },
         keyboardMode: str(KEYS.KEYBOARD_MODE, 'default'),
@@ -4442,6 +4463,7 @@ export const StorageService = {
         set(KEYS.STATUS_BAR_SHOW_BLUETOOTH, sb.showBluetooth);
         set(KEYS.STATUS_BAR_SHOW_VOLUME, sb.showVolume);
         set(KEYS.STATUS_BAR_SHOW_TIME, sb.showTime);
+        set(KEYS.STATUS_BAR_SHOW_HOME_BUTTON, sb.showHomeButton);
         set(KEYS.STATUS_BAR_THEME, sb.theme);
       }
       set(KEYS.KEYBOARD_MODE, d.keyboardMode);

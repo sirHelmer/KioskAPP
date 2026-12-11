@@ -416,7 +416,9 @@
       "onReturnScreenHint": "Mostrar a barra de status na tela 'App externo em execução'",
       "modeInfo": "Modo {{mode}}: a barra de status aparece acima do conteúdo web",
       "webviewMode": "WebView",
-      "mediaPlayerMode": "Player de mídia"
+      "mediaPlayerMode": "Player de mídia",
+      "showHomeButton": "Botão Home (Kiosk)",
+      "showHomeButtonHint": "Exibir botão Home na barra superior sobre apps externos para retornar à tela do Kiosk sem exigir PIN"
     },
     "zoom": {
       "title": "Zoom da página web",
