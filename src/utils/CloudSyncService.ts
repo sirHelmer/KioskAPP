@@ -104,6 +104,7 @@ const MIN_HEARTBEAT_GAP_MS = 20_000;
 
 interface HeartbeatResponse {
   status: string;
+  device_name?: string | null;
   pending_commands: number;
   server_time: string;
   sync_action: 'none' | 'apply';
@@ -364,6 +365,10 @@ class CloudSyncServiceClass {
         return;
       }
 
+      if (typeof data.device_name === 'string' && data.device_name.trim()) {
+        await StorageService.saveCloudDeviceName(data.device_name.trim());
+      }
+
       if (data.sync_action === 'apply' && data.config) {
         await StorageService.importConfig(data.config);
         if (data.sensitive_config) {
@@ -463,6 +468,10 @@ class CloudSyncServiceClass {
         clearSecureMqttPassword(),
         clearSecureBasicAuthPassword(),
       ]);
+
+      if (typeof data.device_name === 'string' && data.device_name.trim()) {
+        await StorageService.saveCloudDeviceName(data.device_name.trim());
+      }
 
       // First heartbeat — will pull cloud config if one exists
       await this.start();

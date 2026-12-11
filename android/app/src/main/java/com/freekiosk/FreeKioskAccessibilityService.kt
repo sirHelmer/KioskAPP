@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.app.ActivityManager
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
@@ -713,15 +715,16 @@ class FreeKioskAccessibilityService : AccessibilityService() {
             return super.onKeyEvent(event)
         }
 
-        // Let MainActivity.onKeyDown handle key presses when FreeKiosk itself is in the foreground
-        // to avoid double-counting a single physical press.
+        // Let MainActivity.onKeyDown handle key presses when FreeKiosk itself is resumed
+        // (avoids false positives from overlay windows owned by the same package while backgrounded).
+        if (MainActivity.isActivityResumed) {
+            return super.onKeyEvent(event)
+        }
+
         val activePkg = try {
             rootInActiveWindow?.packageName?.toString() ?: currentWindowPackage
         } catch (_: Exception) {
             currentWindowPackage
-        }
-        if (activePkg == packageName) {
-            return super.onKeyEvent(event)
         }
 
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
@@ -731,7 +734,7 @@ class FreeKioskAccessibilityService : AccessibilityService() {
 
         val returnMode = readAsyncStorageValue("@kiosk_return_mode", "tap_anywhere")
         val volumeUp5TapEnabled = readAsyncStorageValue("@kiosk_volume_up_5tap_enabled", "true") == "true"
-        val shouldHandle = (returnMode == "volume_only" || volumeUp5TapEnabled) && isInLockTaskMode()
+        val shouldHandle = returnMode == "volume_only" || (volumeUp5TapEnabled && isInLockTaskMode())
         if (!shouldHandle) {
             return super.onKeyEvent(event)
         }
@@ -751,14 +754,67 @@ class FreeKioskAccessibilityService : AccessibilityService() {
             volumeUpTapCount = 0
             MainActivity.blockAutoRelaunch = true
             try {
-                val intent = Intent(this, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                try {
+                    val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                    for (task in am.appTasks) {
+                        if (task.taskInfo.baseActivity?.packageName == packageName ||
+                            task.taskInfo.topActivity?.packageName == packageName) {
+                            task.moveToFront()
+                            break
+                        }
+                    }
+                } catch (_: Exception) {}
+
+                val pinIntent = Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
                     putExtra("navigateToPin", true)
                     putExtra("voluntaryReturn", true)
+                    putExtra("pinEventAlreadySent", false)
                 }
-                startActivity(intent)
+
+                val creatorOptions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ActivityOptions.makeBasic()
+                        .setPendingIntentCreatorBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                        .toBundle()
+                } else {
+                    null
+                }
+                val pendingIntent = PendingIntent.getActivity(
+                    this,
+                    10043,
+                    pinIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    creatorOptions
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val sendOptions = ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                    pendingIntent.send(this, 0, null, null, null, null, sendOptions.toBundle())
+                } else {
+                    pendingIntent.send()
+                }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to navigate to PIN on Volume Up sequence: ${e.message}")
+                Log.w(TAG, "PendingIntent PIN launch fallback to startActivity: ${e.message}")
+                try {
+                    val fallbackIntent = Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        putExtra("navigateToPin", true)
+                        putExtra("voluntaryReturn", true)
+                        putExtra("pinEventAlreadySent", false)
+                    }
+                    startActivity(fallbackIntent)
+                } catch (e2: Exception) {
+                    Log.e(TAG, "Failed to navigate to PIN on Volume Up sequence: ${e2.message}")
+                }
             }
             return true
         }

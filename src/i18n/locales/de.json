@@ -418,7 +418,7 @@
       "webviewMode": "WebView",
       "mediaPlayerMode": "Mediaplayer",
       "showHomeButton": "Home-Taste (Kiosk)",
-      "showHomeButtonHint": "Zeigt eine Home-Taste in der Statusleiste über externen Apps, um ohne PIN zur Kiosk-Ansicht zurückzukehren"
+      "showHomeButtonHint": "Zeigt die Schaltflächen Letzte Apps, Home und Zurück unten über externen Apps. Home kehrt ohne PIN zum Kiosk-Bildschirm zurück."
     },
     "zoom": {
       "title": "Zoom der Webseite",

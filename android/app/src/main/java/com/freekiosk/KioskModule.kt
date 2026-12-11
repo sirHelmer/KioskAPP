@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -466,40 +467,76 @@ class KioskModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         try {
             val activity = reactApplicationContext.currentActivity
             if (activity != null && activity is MainActivity) {
-                // Do NOT write @kiosk_enabled=false here — the watchdog is stopped
-                // explicitly below, so the AsyncStorage write is unnecessary for that.
-                // Writing false was permanently disabling Lock Mode after an admin exit,
-                // which is a regression: kiosk mode should re-engage on the next FK launch.
-                // (#124, #138)
-                //
-                // Only clear the DE fast-boot flag so BootLockActivity does not
-                // hard-lock the device on the next reboot (the admin just exited
-                // intentionally; normal kiosk start via MainActivity still fires
-                // because @kiosk_enabled remains true in AsyncStorage).
+                MainActivity.blockAutoRelaunch = true
                 try {
                     BootReceiver.updateDeBootFlag(reactApplicationContext, false)
                 } catch (e: Exception) {
                     android.util.Log.e("KioskModule", "Failed to clear DE boot flag: ${e.message}")
                 }
 
-                // Explicitly stop KioskWatchdogService (#96 fix)
+                // Stop overlay + watchdog BEFORE unlocking so neither drags the admin back in
+                try {
+                    reactApplicationContext.stopService(Intent(reactApplicationContext, OverlayService::class.java))
+                } catch (_: Exception) {}
                 stopKioskWatchdog()
 
                 activity.runOnUiThread {
                     try {
                         val dpm = reactApplicationContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
                         val adminComponent = ComponentName(reactApplicationContext, DeviceAdminReceiver::class.java)
+                        val oemLauncher = findSystemHomeLauncher(reactApplicationContext)
+
+                        activity.disableKioskRestrictions()
+                        try {
+                            activity.stopLockTask()
+                        } catch (e: Exception) {
+                            android.util.Log.w("KioskModule", "stopLockTask warning: ${e.message}")
+                        }
+
                         if (dpm.isDeviceOwnerApp(reactApplicationContext.packageName)) {
                             dpm.setScreenCaptureDisabled(adminComponent, false)
+                            LockTaskPolicyHelper.applyStatusBarPolicy(dpm, adminComponent, allowNotifications = true)
                             try {
                                 dpm.clearPackagePersistentPreferredActivities(adminComponent, reactApplicationContext.packageName)
                             } catch (e: Exception) {
                                 android.util.Log.w("KioskModule", "Could not clear persistent preferred launcher: ${e.message}")
                             }
+                            if (oemLauncher != null) {
+                                try {
+                                    val homeFilter = IntentFilter(Intent.ACTION_MAIN).apply {
+                                        addCategory(Intent.CATEGORY_HOME)
+                                        addCategory(Intent.CATEGORY_DEFAULT)
+                                    }
+                                    dpm.addPersistentPreferredActivity(adminComponent, homeFilter, oemLauncher)
+                                    reactApplicationContext
+                                        .getSharedPreferences("FreeKioskSettings", Context.MODE_PRIVATE)
+                                        .edit()
+                                        .putString("exited_oem_launcher_pkg", oemLauncher.packageName)
+                                        .apply()
+                                } catch (e: Exception) {
+                                    android.util.Log.w("KioskModule", "Could not restore system Home preference: ${e.message}")
+                                }
+                            }
                         }
-                        activity.disableKioskRestrictions()
-                        activity.stopLockTask()
-                        activity.finish()
+
+                        if (oemLauncher != null) {
+                            try {
+                                val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                                    addCategory(Intent.CATEGORY_HOME)
+                                    component = oemLauncher
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                                }
+                                activity.startActivity(homeIntent)
+                            } catch (e: Exception) {
+                                android.util.Log.w("KioskModule", "Could not start system launcher: ${e.message}")
+                            }
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            activity.finishAndRemoveTask()
+                        } else {
+                            activity.finish()
+                        }
                         promise.resolve(true)
                     } catch (e: Exception) {
                         promise.reject("ERROR", "Failed to exit kiosk mode: ${e.message}")
@@ -510,6 +547,28 @@ class KioskModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             }
         } catch (e: Exception) {
             promise.reject("ERROR", "Failed to exit kiosk mode: ${e.message}")
+        }
+    }
+
+    private fun findSystemHomeLauncher(context: Context): ComponentName? {
+        return try {
+            val pm = context.packageManager
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+            }
+            var candidates = pm.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                .filter { it.activityInfo?.packageName != context.packageName }
+            if (candidates.isEmpty()) {
+                candidates = pm.queryIntentActivities(homeIntent, 0)
+                    .filter { it.activityInfo?.packageName != context.packageName }
+            }
+            val preferred = candidates.firstOrNull { info ->
+                (info.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            } ?: candidates.firstOrNull()
+            preferred?.activityInfo?.let { ComponentName(it.packageName, it.name) }
+        } catch (e: Exception) {
+            android.util.Log.w("KioskModule", "Failed to resolve system Home launcher: ${e.message}")
+            null
         }
     }
 
@@ -733,39 +792,29 @@ class KioskModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             // Configure Lock Task features based on settings
                             // GLOBAL_ACTIONS is included by default (Android's own default when setLockTaskFeatures is never called)
                             // This prevents Samsung/OneUI from muting audio streams in lock task mode
+                            val displayMode = readAsyncStorageString("@kiosk_display_mode", "webview")
+                            val externalAppMode = readAsyncStorageString("@kiosk_external_app_mode", "single")
+                            val defaultLauncher = readAsyncStorageString("@kiosk_default_launcher", "false") == "true"
+                            val allowMultiAppHome = LockTaskPolicyHelper.shouldEnableMultiAppHome(
+                                displayMode,
+                                externalAppMode,
+                                defaultLauncher
+                            )
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                                // Start with GLOBAL_ACTIONS as base (matches Android default behavior)
-                                var lockTaskFeatures = DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
-                                
-                                // allowPowerButton=false means admin wants to BLOCK the power menu
-                                if (!allowPowerButton) {
-                                    lockTaskFeatures = lockTaskFeatures and DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS.inv()
-                                }
-                                
-                                // SYSTEM_INFO: shows non-interactive status bar info (time, battery)
-                                if (allowSystemInfo) {
-                                    lockTaskFeatures = lockTaskFeatures or DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO
-                                }
-                                if (allowNotifications) {
-                                    lockTaskFeatures = lockTaskFeatures or DevicePolicyManager.LOCK_TASK_FEATURE_NOTIFICATIONS
-                                    // Android requires HOME feature when NOTIFICATIONS is enabled
-                                    lockTaskFeatures = lockTaskFeatures or DevicePolicyManager.LOCK_TASK_FEATURE_HOME
-                                }
-
-                                // #208 — Keep the system keyguard alive while in lock task so a native
-                                // screen-lock (PIN/pattern/password) actually prompts after screen off/on.
-                                // Without LOCK_TASK_FEATURE_KEYGUARD, Android disables the keyguard in
-                                // LockTask mode and the configured screen-lock never appears. Gated on the
-                                // opt-in "System screen-lock compatibility" setting AND a secure lock being set.
                                 val screenLockCompat = BootReceiver.readScreenLockCompatFlag(reactApplicationContext) &&
                                     BootReceiver.isDeviceSecure(reactApplicationContext)
-                                if (screenLockCompat) {
-                                    lockTaskFeatures = lockTaskFeatures or DevicePolicyManager.LOCK_TASK_FEATURE_KEYGUARD
-                                }
+                                val lockTaskFeatures = LockTaskPolicyHelper.computeLockTaskFeatures(
+                                    allowPowerButton = allowPowerButton,
+                                    allowNotifications = allowNotifications,
+                                    allowSystemInfo = allowSystemInfo,
+                                    allowMultiAppHome = allowMultiAppHome,
+                                    screenLockCompat = screenLockCompat
+                                )
 
                                 dpm.setLockTaskFeatures(adminComponent, lockTaskFeatures)
-                                android.util.Log.d("KioskModule", "Lock task features set: blockPowerButton=${!allowPowerButton}, notifications=$allowNotifications, systemInfo=$allowSystemInfo, keyguard=$screenLockCompat (flags=$lockTaskFeatures)")
+                                android.util.Log.d("KioskModule", "Lock task features set: blockPowerButton=${!allowPowerButton}, notifications=$allowNotifications, systemInfo=$allowSystemInfo, multiAppHome=$allowMultiAppHome, keyguard=$screenLockCompat (flags=$lockTaskFeatures)")
                             }
+                            LockTaskPolicyHelper.applyStatusBarPolicy(dpm, adminComponent, allowNotifications)
 
                             dpm.setLockTaskPackages(adminComponent, uniqueWhitelist.toTypedArray())
                             activity.startLockTask()
@@ -826,6 +875,7 @@ class KioskModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val adminComponent = ComponentName(reactApplicationContext, DeviceAdminReceiver::class.java)
                         if (dpm.isDeviceOwnerApp(reactApplicationContext.packageName)) {
                             dpm.setScreenCaptureDisabled(adminComponent, false)
+                            LockTaskPolicyHelper.applyStatusBarPolicy(dpm, adminComponent, allowNotifications = true)
                             try {
                                 dpm.clearPackagePersistentPreferredActivities(adminComponent, reactApplicationContext.packageName)
                             } catch (e: Exception) {
@@ -1968,6 +2018,20 @@ class KioskModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             }
         } catch (e: Exception) {
             android.util.Log.w("KioskModule", "Could not update emergency dialer whitelist: ${e.message}")
+        }
+    }
+
+    private fun readAsyncStorageString(key: String, defaultValue: String): String {
+        return try {
+            val dbPath = reactApplicationContext.getDatabasePath("RKStorage").absolutePath
+            val db = android.database.sqlite.SQLiteDatabase.openDatabase(dbPath, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
+            val cursor = db.rawQuery("SELECT value FROM catalystLocalStorage WHERE key = ?", arrayOf(key))
+            val result = if (cursor.moveToFirst()) cursor.getString(0) ?: defaultValue else defaultValue
+            cursor.close()
+            db.close()
+            result
+        } catch (_: Exception) {
+            defaultValue
         }
     }
 

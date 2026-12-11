@@ -2067,12 +2067,19 @@ const SettingsScreenNew: React.FC<SettingsScreenProps> = ({ navigation, route })
           text: t('screens.settingsMain.exit'),
           style: 'destructive',
           onPress: async () => {
+            let wasKioskEnabled = false;
             try {
+              wasKioskEnabled = await StorageService.getKioskEnabled();
+              await StorageService.saveKioskEnabled(false);
               const result = await KioskModule.exitKioskMode();
               if (!result) {
+                await StorageService.saveKioskEnabled(wasKioskEnabled);
                 Alert.alert(t('screens.settingsMain.info'), t('screens.settingsMain.kioskModeDisabled'));
               }
             } catch (error) {
+              if (wasKioskEnabled) {
+                await StorageService.saveKioskEnabled(true);
+              }
               Alert.alert(t('screens.settingsMain.error'), t('screens.settingsMain.unableToExit', { error }));
             }
           },

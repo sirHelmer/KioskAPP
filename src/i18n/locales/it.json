@@ -418,7 +418,7 @@
       "webviewMode": "WebView",
       "mediaPlayerMode": "Media player",
       "showHomeButton": "Pulsante Home (Kiosk)",
-      "showHomeButtonHint": "Mostra un pulsante Home nella barra di stato per tornare dalle app esterne alla schermata Kiosk senza PIN"
+      "showHomeButtonHint": "Mostra i pulsanti App recenti, Home e Indietro in basso sopra le app esterne. Home torna a Kiosk senza PIN."
     },
     "zoom": {
       "title": "Zoom della pagina web",

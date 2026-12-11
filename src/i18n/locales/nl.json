@@ -418,7 +418,7 @@
       "webviewMode": "WebView",
       "mediaPlayerMode": "Mediaspeler",
       "showHomeButton": "Home-knop (Kiosk)",
-      "showHomeButtonHint": "Toon een Home-knop in de statusbalk boven externe apps om zonder pincode terug te keren naar het Kiosk-scherm"
+      "showHomeButtonHint": "Toon de knoppen Recente apps, Home en Terug onderaan boven externe apps. Home gaat zonder pincode terug naar Kiosk."
     },
     "zoom": {
       "title": "Zoom van webpagina",

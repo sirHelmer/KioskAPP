@@ -26,6 +26,7 @@ const PinInput: React.FC<PinInputProps> = ({ onSuccess }) => {
   const [attemptsRemaining, setAttemptsRemaining] = useState<number>(5);
   const [hasPinConfigured, setHasPinConfigured] = useState<boolean>(false);
   const [pinMode, setPinMode] = useState<'numeric' | 'alphanumeric'>('numeric');
+  const [deviceName, setDeviceName] = useState<string | null>(null);
   const inputRef = useRef<TextInput>(null);
   const [showWifiButton, setShowWifiButton] = useState(false);
   const [showBluetoothButton, setShowBluetoothButton] = useState(false);
@@ -46,12 +47,21 @@ const PinInput: React.FC<PinInputProps> = ({ onSuccess }) => {
   const [rotationBusy, setRotationBusy] = useState(false);
 
   useEffect(() => {
+    let mounted = true;
     checkLockoutStatus();
     checkPinConfiguration();
     loadPinMode();
     loadLockscreenSettings();
+    StorageService.getCloudDeviceName()
+      .then((name) => {
+        if (mounted) {
+          setDeviceName(name);
+        }
+      })
+      .catch(() => {});
     const interval = setInterval(checkLockoutStatus, 1000);
     return () => {
+      mounted = false;
       clearInterval(interval);
     };
   }, []);
@@ -271,6 +281,11 @@ const PinInput: React.FC<PinInputProps> = ({ onSuccess }) => {
 
   return (
     <View style={styles.container}>
+      {deviceName ? (
+        <Text style={styles.deviceName} testID="pin-device-name">
+          {deviceName}
+        </Text>
+      ) : null}
       <Text style={styles.title}>{pinMode === 'alphanumeric' ? t('components.pinInput.enterPassword') : t('components.pinInput.enterPinCode')}</Text>
 
       {isLockedOut ? (
@@ -410,6 +425,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#f5f5f5',
     padding: 20,
+  },
+  deviceName: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    marginBottom: 6,
+    color: '#777',
+    textAlign: 'center',
   },
   title: {
     fontSize: 24,

@@ -123,6 +123,7 @@ class OverlayService : Service() {
                             service.createStatusBar()
                             service.startStatusUpdates()
                         }
+                        service.recreateBottomNavigationButtons()
                         DebugLog.d("OverlayService", "Return button brought to front")
                     } catch (e: Exception) {
                         DebugLog.e("OverlayService", "Failed to bring to front: ${e.message}")
@@ -158,6 +159,7 @@ class OverlayService : Service() {
     private var indicatorView: View? = null  // Visual indicator in tap_anywhere mode
     private var returnButton: View? = null  // Changed from Button to View (now a FrameLayout)
     private var statusBarView: View? = null
+    private var bottomNavigationView: View? = null
     private var dimOverlayView: View? = null  // #266: screensaver over the external app
     private var batteryText: TextView? = null
     private var batteryChargingIcon: android.widget.ImageView? = null
@@ -408,6 +410,7 @@ class OverlayService : Service() {
                 createStatusBar()
                 startStatusUpdates()
             }
+            if (hasOverlayPermission) recreateBottomNavigationButtons()
             if (autoRelaunchEnabled && lockedPackage != null) {
                 startForegroundMonitoring()
             }
@@ -522,7 +525,6 @@ class OverlayService : Service() {
             }
         }
 
-        // Créer la status bar si activée ET si on a la permission
         if (hasOverlayPermission) {
             if (statusBarEnabled && statusBarView == null) {
                 createStatusBar()
@@ -530,6 +532,7 @@ class OverlayService : Service() {
             } else if (statusBarView != null && (statusBarSettingsChanged || !statusBarEnabled)) {
                 recreateStatusBar()
             }
+            recreateBottomNavigationButtons()
         }
         
         // START_STICKY: le service sera redémarré si tué par le système
@@ -726,13 +729,13 @@ class OverlayService : Service() {
             statusBarView?.let { windowManager?.removeView(it) }
             statusBarView = null
 
-            // Créer la nouvelle si activée
             if (statusBarEnabled) {
                 createStatusBar()
                 startStatusUpdates()
             } else {
                 stopStatusUpdates()
             }
+            recreateBottomNavigationButtons()
         } catch (e: Exception) {
             DebugLog.errorProduction("OverlayService", "Failed to recreate status bar: ${e.message}")
         }
@@ -740,11 +743,11 @@ class OverlayService : Service() {
 
     private fun createStatusBar() {
         try {
-            // Convertir dp en pixels
             val density = resources.displayMetrics.density
-            val heightPx = ((if (showHomeButton) 36 else 28) * density).toInt()
+            // Convertir dp en pixels
+            val heightPx = (28 * density).toInt()
             val paddingPx = (8 * density).toInt() // Padding réduit
-            val verticalPaddingPx = if (showHomeButton) (2 * density).toInt() else paddingPx / 2
+            val verticalPaddingPx = paddingPx / 2
             val textSizePx = 12f // Texte légèrement plus petit
             val iconSizePx = (16 * density).toInt() // Icônes légèrement plus petites
 
@@ -787,47 +790,6 @@ class OverlayService : Service() {
                 container.addView(textView)
 
                 return Pair(container, textView)
-            }
-
-            // Optional Kiosk Home button (returns from external app to Kiosk area without PIN)
-            if (showHomeButton) {
-                val normalDrawable = GradientDrawable().apply {
-                    setColor(Color.parseColor("#55FFFFFF"))
-                    cornerRadius = 6f * density
-                }
-                val pressedDrawable = GradientDrawable().apply {
-                    setColor(Color.parseColor("#99FFFFFF"))
-                    cornerRadius = 6f * density
-                }
-                val homeBg = StateListDrawable().apply {
-                    addState(intArrayOf(android.R.attr.state_pressed), pressedDrawable)
-                    addState(intArrayOf(), normalDrawable)
-                }
-                val homeHorizontalPaddingPx = (12 * density).toInt()
-                val homeBtn = TextView(this).apply {
-                    text = "⌂ Home"
-                    contentDescription = "Kiosk Home"
-                    setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    setTypeface(null, Typeface.BOLD)
-                    gravity = Gravity.CENTER
-                    minWidth = (72 * density).toInt()
-                    setPadding(homeHorizontalPaddingPx, 0, homeHorizontalPaddingPx, 0)
-                    background = homeBg
-                    isClickable = true
-                    isFocusable = false
-                    setOnClickListener {
-                        android.util.Log.i("OverlayService", "Status bar Home button clicked")
-                        returnToKioskHome()
-                    }
-                }
-                val homeParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.MATCH_PARENT
-                ).apply {
-                    setMargins(0, 0, paddingPx, 0)
-                }
-                statusLayout.addView(homeBtn, homeParams)
             }
 
             // Batterie (éclair si en charge + icône + pourcentage)
@@ -933,7 +895,7 @@ class OverlayService : Service() {
             volumeContainer.addView(volumeText)
 
             // Spacer pour pousser l'heure à droite (seulement si on a des items à gauche OU à droite)
-            val hasLeftItems = showHomeButton || showBattery || showWifi || showBluetooth
+            val hasLeftItems = showBattery || showWifi || showBluetooth
             val hasRightItems = showVolume || showTime
             
             if (hasLeftItems && hasRightItems) {
@@ -996,6 +958,87 @@ class OverlayService : Service() {
             updateStatusBar()
         } catch (e: Exception) {
             DebugLog.errorProduction("OverlayService", "Failed to create status bar: ${e.message}")
+        }
+    }
+
+    /** Places kiosk navigation controls over the Android navigation area in external-app mode. */
+    private fun recreateBottomNavigationButtons() {
+        try {
+            bottomNavigationView?.let { windowManager?.removeView(it) }
+            bottomNavigationView = null
+
+            if (!showHomeButton || Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                return
+            }
+
+            val density = resources.displayMetrics.density
+            val buttonSize = (48 * density).toInt()
+            val rowWidth = (144 * density).toInt()
+            val row = FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#CC000000"))
+                    cornerRadius = 24 * density
+                }
+            }
+
+            fun addNavButton(label: String, description: String, gravity: Int, onClick: () -> Unit) {
+                val button = TextView(this).apply {
+                    text = label
+                    contentDescription = description
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                    gravity = Gravity.CENTER
+                    isClickable = true
+                    isFocusable = false
+                    setOnClickListener { onClick() }
+                    background = StateListDrawable().apply {
+                        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply {
+                            setColor(Color.parseColor("#66FFFFFF"))
+                            cornerRadius = 24 * density
+                        })
+                        addState(intArrayOf(), GradientDrawable().apply {
+                            setColor(Color.TRANSPARENT)
+                            cornerRadius = 24 * density
+                        })
+                    }
+                }
+                row.addView(button, FrameLayout.LayoutParams(buttonSize, buttonSize, gravity))
+            }
+
+            addNavButton("▤", "Recent apps", Gravity.LEFT or Gravity.CENTER_VERTICAL) {
+                if (!FreeKioskAccessibilityService.sendKey(android.view.KeyEvent.KEYCODE_APP_SWITCH)) {
+                    returnToKioskHome()
+                }
+            }
+            addNavButton("⌂", "Kiosk Home", Gravity.CENTER) { returnToKioskHome() }
+            addNavButton("‹", "Back", Gravity.RIGHT or Gravity.CENTER_VERTICAL) {
+                if (!FreeKioskAccessibilityService.sendKey(android.view.KeyEvent.KEYCODE_BACK)) {
+                    returnToKioskHome()
+                }
+            }
+
+            val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_SYSTEM_ALERT
+            }
+            val params = WindowManager.LayoutParams(
+                rowWidth,
+                buttonSize,
+                layoutType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                y = (8 * density).toInt()
+            }
+            bottomNavigationView = row
+            windowManager?.addView(row, params)
+        } catch (e: Exception) {
+            DebugLog.errorProduction("OverlayService", "Failed to create bottom navigation buttons: ${e.message}")
         }
     }
 
@@ -1263,6 +1306,7 @@ class OverlayService : Service() {
                         )
                         intent.putExtra("voluntaryReturn", true)
                         intent.putExtra("navigateToPin", true)
+                        intent.putExtra("pinEventAlreadySent", true)
                         startActivity(intent)
                         DebugLog.d("OverlayService", "MainActivity started after moveToFront")
                         return
@@ -1285,6 +1329,7 @@ class OverlayService : Service() {
             )
             intent.putExtra("voluntaryReturn", true)
             intent.putExtra("navigateToPin", true)
+            intent.putExtra("pinEventAlreadySent", true)
             
             try {
                 startActivity(intent)
@@ -1988,6 +2033,13 @@ class OverlayService : Service() {
             }
             statusBarView = null
 
+            bottomNavigationView?.let {
+                try {
+                    windowManager?.removeView(it)
+                } catch (_: Exception) {}
+            }
+            bottomNavigationView = null
+
             removeTouchOverlayViews()
 
             DebugLog.d("OverlayService", "All overlay views destroyed")
@@ -2023,11 +2075,11 @@ class OverlayService : Service() {
         try {
             destroyOverlay()
             createOverlay()
-            // Recreate status bar (destroyOverlay removes it but createOverlay does not rebuild it)
             if (statusBarEnabled) {
                 createStatusBar()
                 startStatusUpdates()
             }
+            recreateBottomNavigationButtons()
         } catch (e: Exception) {
             DebugLog.e("OverlayService", "Error recreating overlay on config change: ${e.message}")
         }

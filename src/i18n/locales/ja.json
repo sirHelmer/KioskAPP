@@ -418,7 +418,7 @@
       "webviewMode": "WebView",
       "mediaPlayerMode": "メディアプレーヤー",
       "showHomeButton": "ホームボタン (Kiosk)",
-      "showHomeButtonHint": "外部アプリ上のステータスバーにPINなしでキオスク画面へ戻るホームボタンを表示します"
+      "showHomeButtonHint": "外部アプリの下部に最近のアプリ、ホーム、戻るボタンを表示します。ホームからPINなしでキオスク画面に戻れます。"
     },
     "zoom": {
       "title": "ウェブページのズーム",

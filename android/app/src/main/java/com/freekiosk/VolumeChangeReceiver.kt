@@ -1,11 +1,14 @@
 package com.freekiosk
 
 import android.app.ActivityManager
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.database.sqlite.SQLiteDatabase
+import android.os.Build
 import android.util.Log
 
 /**
@@ -29,7 +32,7 @@ class VolumeChangeReceiver : BroadcastReceiver() {
         private var volumeChangeTapCount = 0
         private var volumeChangeLastTapTime = 0L
         private val volumeChangeTapTimeout = 2000L // 2 seconds timeout
-        private val volumeChangeMinInterval = 250L // Minimum ms between counted taps (filters hold/auto-repeat)
+        private val volumeChangeMinInterval = 100L // Minimum ms between counted taps (filters hold/auto-repeat)
         private var lastVolume = -1
     }
     
@@ -53,6 +56,11 @@ class VolumeChangeReceiver : BroadcastReceiver() {
     }
     
     private fun checkVolume5Tap(context: Context, currentVolume: Int) {
+        if (MainActivity.isActivityResumed) {
+            lastVolume = currentVolume
+            return
+        }
+
         val returnMode = getAsyncStorageValue(context, "@kiosk_return_mode", "tap_anywhere")
         val isVolumeOnly = returnMode == "volume_only"
 
@@ -85,9 +93,9 @@ class VolumeChangeReceiver : BroadcastReceiver() {
             volumeChangeTapTimeout
         }
         
-        // Check if we're in lock task mode (kiosk mode active)
-        // If not in lock mode, user can access settings normally - no need for N-tap
-        if (!isInLockTaskMode(context)) {
+        // In regular mode, only listen when kiosk lock-task is active.
+        // In volume_only mode, Volume+ is the sole PIN escape path so never block it.
+        if (!isVolumeOnly && !isInLockTaskMode(context)) {
             Log.d(TAG, "Not in lock task mode, skipping N-tap detection")
             lastVolume = currentVolume
             return
@@ -142,16 +150,48 @@ class VolumeChangeReceiver : BroadcastReceiver() {
     }
     
     private fun navigateToPin(context: Context) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            putExtra("navigateToPin", true)
+            putExtra("voluntaryReturn", true)
+            putExtra("pinEventAlreadySent", false)
+        }
         try {
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra("navigateToPin", true)
-                putExtra("voluntaryReturn", true)
+            val creatorOptions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ActivityOptions.makeBasic()
+                    .setPendingIntentCreatorBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle()
+            } else {
+                null
             }
-            context.startActivity(intent)
-            Log.d(TAG, "Launched MainActivity with navigateToPin intent")
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                10044,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                creatorOptions
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val sendOptions = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                pendingIntent.send(context, 0, null, null, null, null, sendOptions.toBundle())
+            } else {
+                pendingIntent.send()
+            }
+            Log.d(TAG, "Launched MainActivity with navigateToPin PendingIntent")
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to launch MainActivity: ${e.message}")
+            try {
+                context.startActivity(intent)
+                Log.d(TAG, "Launched MainActivity with navigateToPin fallback intent")
+            } catch (e2: Exception) {
+                Log.e(TAG, "Failed to launch MainActivity: ${e2.message}")
+            }
         }
     }
     

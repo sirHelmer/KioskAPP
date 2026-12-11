@@ -46,61 +46,55 @@ class AppLauncherModule(reactContext: ReactApplicationContext) : ReactContextBas
                             val adminComponent = android.content.ComponentName(reactApplicationContext, DeviceAdminReceiver::class.java)
                             
                             if (dpm.isDeviceOwnerApp(reactApplicationContext.packageName)) {
+                                var allowNotificationsSetting = false
                                 // Configure lock task features respecting user settings
-                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                                    // Start with GLOBAL_ACTIONS as base (Android default, prevents Samsung audio mute)
-                                    var lockTaskFeatures = android.app.admin.DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
-                                    
-                                    // Read user settings from AsyncStorage
-                                    try {
-                                        val dbPath = reactApplicationContext.getDatabasePath("RKStorage").absolutePath
-                                        val db = android.database.sqlite.SQLiteDatabase.openDatabase(dbPath, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
-                                        val cursor = db.rawQuery("SELECT value FROM catalystLocalStorage WHERE key = ?", arrayOf("@kiosk_allow_power_button"))
-                                        // Default to true (power menu allowed) - same as storage default
-                                        val allowPowerButton = if (cursor.moveToFirst()) cursor.getString(0) == "true" else true
-                                        cursor.close()
-                                        
-                                        val cursor2 = db.rawQuery("SELECT value FROM catalystLocalStorage WHERE key = ?", arrayOf("@kiosk_allow_notifications"))
-                                        val allowNotifications = if (cursor2.moveToFirst()) cursor2.getString(0) == "true" else false
-                                        cursor2.close()
-                                        
-                                        val cursor3 = db.rawQuery("SELECT value FROM catalystLocalStorage WHERE key = ?", arrayOf("@kiosk_allow_system_info"))
-                                        val allowSystemInfo = if (cursor3.moveToFirst()) cursor3.getString(0) == "true" else false
-                                        cursor3.close()
-                                        db.close()
-                                        
-                                        // allowPowerButton=false means admin wants to BLOCK the power menu
-                                        if (!allowPowerButton) {
-                                            lockTaskFeatures = lockTaskFeatures and android.app.admin.DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS.inv()
-                                        }
-                                        if (allowSystemInfo) {
-                                            lockTaskFeatures = lockTaskFeatures or android.app.admin.DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO
-                                        }
-                                        if (allowNotifications) {
-                                            lockTaskFeatures = lockTaskFeatures or android.app.admin.DevicePolicyManager.LOCK_TASK_FEATURE_NOTIFICATIONS
-                                            // Android requires HOME when NOTIFICATIONS is enabled — without it
-                                            // setLockTaskFeatures() throws and aborts the whole feature update,
-                                            // leaving the notification panel disabled in multi-app mode (#191).
-                                            lockTaskFeatures = lockTaskFeatures or android.app.admin.DevicePolicyManager.LOCK_TASK_FEATURE_HOME
-                                        }
-                                        // #208 — Preserve the system keyguard when re-applying features
-                                        // to launch a whitelisted app in multi-app mode. Without this, the
-                                        // KEYGUARD flag set at lock-task entry would be dropped here and the
-                                        // native screen-lock would stop prompting on screen off/on again.
-                                        // Same opt-in gate as MainActivity/KioskModule.
-                                        val screenLockCompat = BootReceiver.readScreenLockCompatFlag(reactApplicationContext) &&
-                                            BootReceiver.isDeviceSecure(reactApplicationContext)
-                                        if (screenLockCompat) {
-                                            lockTaskFeatures = lockTaskFeatures or android.app.admin.DevicePolicyManager.LOCK_TASK_FEATURE_KEYGUARD
-                                        }
-                                        DebugLog.d("AppLauncherModule", "Lock task features: blockPowerButton=${!allowPowerButton}, notifications=$allowNotifications, systemInfo=$allowSystemInfo, keyguard=$screenLockCompat (flags=$lockTaskFeatures)")
-                                    } catch (e: Exception) {
-                                        DebugLog.d("AppLauncherModule", "Could not read settings, using GLOBAL_ACTIONS default: ${e.message}")
+                                try {
+                                    val dbPath = reactApplicationContext.getDatabasePath("RKStorage").absolutePath
+                                    val db = android.database.sqlite.SQLiteDatabase.openDatabase(dbPath, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
+
+                                    fun readStr(key: String, fallback: String): String {
+                                        val c = db.rawQuery("SELECT value FROM catalystLocalStorage WHERE key = ?", arrayOf(key))
+                                        val v = if (c.moveToFirst()) c.getString(0) ?: fallback else fallback
+                                        c.close()
+                                        return v
                                     }
 
-                                    dpm.setLockTaskFeatures(adminComponent, lockTaskFeatures)
-                                    DebugLog.d("AppLauncherModule", "Lock task features applied before launching external app")
+                                    val allowPowerButton = readStr("@kiosk_allow_power_button", "true") == "true"
+                                    val allowNotifications = readStr("@kiosk_allow_notifications", "false") == "true"
+                                    allowNotificationsSetting = allowNotifications
+                                    val allowSystemInfo = readStr("@kiosk_allow_system_info", "false") == "true"
+                                    val displayMode = readStr("@kiosk_display_mode", "webview")
+                                    val externalAppMode = readStr("@kiosk_external_app_mode", "single")
+                                    val defaultLauncher = readStr("@kiosk_default_launcher", "false") == "true"
+                                    db.close()
+
+                                    val allowMultiAppHome = com.freekiosk.LockTaskPolicyHelper.shouldEnableMultiAppHome(
+                                        displayMode,
+                                        externalAppMode,
+                                        defaultLauncher
+                                    )
+                                    val screenLockCompat = BootReceiver.readScreenLockCompatFlag(reactApplicationContext) &&
+                                        BootReceiver.isDeviceSecure(reactApplicationContext)
+
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                                        val lockTaskFeatures = com.freekiosk.LockTaskPolicyHelper.computeLockTaskFeatures(
+                                            allowPowerButton = allowPowerButton,
+                                            allowNotifications = allowNotifications,
+                                            allowSystemInfo = allowSystemInfo,
+                                            allowMultiAppHome = allowMultiAppHome,
+                                            screenLockCompat = screenLockCompat
+                                        )
+                                        dpm.setLockTaskFeatures(adminComponent, lockTaskFeatures)
+                                        DebugLog.d("AppLauncherModule", "Lock task features: blockPowerButton=${!allowPowerButton}, notifications=$allowNotifications, systemInfo=$allowSystemInfo, multiAppHome=$allowMultiAppHome, keyguard=$screenLockCompat (flags=$lockTaskFeatures)")
+                                    }
+                                } catch (e: Exception) {
+                                    DebugLog.d("AppLauncherModule", "Could not read settings, using default policy: ${e.message}")
                                 }
+                                com.freekiosk.LockTaskPolicyHelper.applyStatusBarPolicy(
+                                    dpm,
+                                    adminComponent,
+                                    allowNotificationsSetting
+                                )
                                 
                                 // Mettre à jour la whitelist pour inclure cette app et helpers système sûrs
                                 // Android 7 cannot read the whitelist back: leave it as the lock task start built it.

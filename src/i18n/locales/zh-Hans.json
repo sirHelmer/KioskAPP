@@ -418,7 +418,7 @@
       "webviewMode": "WebView",
       "mediaPlayerMode": "媒体播放器",
       "showHomeButton": "主页按钮 (Kiosk)",
-      "showHomeButtonHint": "在外部应用顶部状态栏显示主页按钮，无需PIN即可返回Kiosk界面"
+      "showHomeButtonHint": "在外部应用底部显示最近应用、主页和返回按钮。点击主页可无需 PIN 返回 Kiosk 界面。"
     },
     "zoom": {
       "title": "网页缩放",

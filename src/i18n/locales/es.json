@@ -418,7 +418,7 @@
       "webviewMode": "WebView",
       "mediaPlayerMode": "Reproductor multimedia",
       "showHomeButton": "Botón Inicio (Kiosk)",
-      "showHomeButtonHint": "Muestra un botón de Inicio en la barra superior para volver de apps externas a la pantalla Kiosk sin PIN"
+      "showHomeButtonHint": "Muestra los botones Aplicaciones recientes, Inicio y Atrás en la parte inferior sobre apps externas. Inicio vuelve a Kiosk sin PIN."
     },
     "zoom": {
       "title": "Zoom de la página web",

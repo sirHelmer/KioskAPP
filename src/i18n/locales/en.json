@@ -418,7 +418,7 @@
       "webviewMode": "WebView",
       "mediaPlayerMode": "Media Player",
       "showHomeButton": "Home Button (Kiosk)",
-      "showHomeButtonHint": "Show a Home button in the overlay status bar to return from external apps to the Kiosk screen without PIN"
+      "showHomeButtonHint": "Show Recent apps, Home, and Back buttons in the bottom navigation area over external apps. Home returns to the Kiosk screen without PIN."
     },
     "zoom": {
       "title": "Web Page Zoom",

@@ -119,6 +119,101 @@ class BootReceiver : BroadcastReceiver() {
                 false
             }
         }
+
+        /**
+         * Ensure the accessibility service is permitted and enabled in Device Owner mode,
+         * both at boot and on MainActivity startup (so APK updates without reboot don't drop it).
+         */
+        fun ensureAccessibilityIfDeviceOwner(context: Context) {
+            try {
+                val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                if (!dpm.isDeviceOwnerApp(context.packageName)) {
+                    DebugLog.d("BootReceiver", "Not Device Owner, skipping accessibility re-enable")
+                    return
+                }
+
+                val adminComponent = ComponentName(context, DeviceAdminReceiver::class.java)
+                val serviceComponent = ComponentName(context, FreeKioskAccessibilityService::class.java)
+                val serviceName = "${context.packageName}/${serviceComponent.className}"
+
+                val permitted = mutableListOf(context.packageName)
+                permitted.addAll(getManagedAppsWithAccessibility(context))
+
+                dpm.setPermittedAccessibilityServices(adminComponent, permitted.distinct())
+                DebugLog.d("BootReceiver", "Permitted accessibility services: $permitted")
+
+                val currentServices = Settings.Secure.getString(
+                    context.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                ) ?: ""
+
+                if (!currentServices.contains(serviceName)) {
+                    val newServices = if (currentServices.isEmpty()) serviceName
+                        else "$currentServices:$serviceName"
+                    try {
+                        Settings.Secure.putString(
+                            context.contentResolver,
+                            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                            newServices
+                        )
+                        Settings.Secure.putString(
+                            context.contentResolver,
+                            Settings.Secure.ACCESSIBILITY_ENABLED,
+                            "1"
+                        )
+                        DebugLog.d("BootReceiver", "Accessibility service re-enabled")
+                    } catch (se: SecurityException) {
+                        DebugLog.errorProduction(
+                            "BootReceiver",
+                            "WRITE_SECURE_SETTINGS not granted — cannot auto-enable accessibility service. " +
+                                "Grant via ADB: adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
+                        )
+                    }
+                } else {
+                    DebugLog.d("BootReceiver", "Accessibility service already enabled")
+                }
+            } catch (e: Exception) {
+                DebugLog.errorProduction("BootReceiver", "Failed to re-enable accessibility: ${e.message}")
+            }
+        }
+
+        private fun getManagedAppsWithAccessibility(context: Context): List<String> {
+            return getManagedAppsFiltered(context) { it.optBoolean("allowAccessibility", false) }
+        }
+
+        private fun getManagedAppsFiltered(
+            context: Context,
+            predicate: (org.json.JSONObject) -> Boolean
+        ): List<String> {
+            return try {
+                val dbPath = context.getDatabasePath("RKStorage").absolutePath
+                val db = SQLiteDatabase.openDatabase(dbPath, null, SQLiteDatabase.OPEN_READONLY)
+                val cursor = db.rawQuery(
+                    "SELECT value FROM catalystLocalStorage WHERE key = ?",
+                    arrayOf("@kiosk_managed_apps")
+                )
+                val result = if (cursor.moveToFirst()) {
+                    val json = cursor.getString(0) ?: "[]"
+                    val apps = org.json.JSONArray(json)
+                    val packages = mutableListOf<String>()
+                    for (i in 0 until apps.length()) {
+                        val app = apps.getJSONObject(i)
+                        if (predicate(app)) {
+                            packages.add(app.getString("packageName"))
+                        }
+                    }
+                    packages
+                } else {
+                    emptyList()
+                }
+                cursor.close()
+                db.close()
+                result
+            } catch (e: Exception) {
+                DebugLog.d("BootReceiver", "Could not read managed apps: ${e.message}")
+                emptyList()
+            }
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -430,56 +525,7 @@ class BootReceiver : BroadcastReceiver() {
      * Also re-applies the managed apps accessibility whitelist.
      */
     private fun reEnableAccessibilityIfDeviceOwner(context: Context) {
-        try {
-            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-            if (!dpm.isDeviceOwnerApp(context.packageName)) {
-                DebugLog.d("BootReceiver", "Not Device Owner, skipping accessibility re-enable")
-                return
-            }
-
-            val adminComponent = ComponentName(context, DeviceAdminReceiver::class.java)
-            val serviceComponent = ComponentName(context, FreeKioskAccessibilityService::class.java)
-            val serviceName = "${context.packageName}/${serviceComponent.className}"
-
-            // Build permitted list: FreeKiosk + managed apps with allowAccessibility=true
-            val permitted = mutableListOf(context.packageName)
-            permitted.addAll(getManagedAppsWithAccessibility(context))
-            
-            dpm.setPermittedAccessibilityServices(adminComponent, permitted.distinct())
-            DebugLog.d("BootReceiver", "Permitted accessibility services: $permitted")
-
-            // Check if FreeKiosk's own service is already enabled
-            val currentServices = Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ) ?: ""
-
-            if (!currentServices.contains(serviceName)) {
-                val newServices = if (currentServices.isEmpty()) serviceName
-                    else "$currentServices:$serviceName"
-                try {
-                    Settings.Secure.putString(
-                        context.contentResolver,
-                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                        newServices
-                    )
-                    Settings.Secure.putString(
-                        context.contentResolver,
-                        Settings.Secure.ACCESSIBILITY_ENABLED,
-                        "1"
-                    )
-                    DebugLog.d("BootReceiver", "Accessibility service re-enabled after boot")
-                } catch (se: SecurityException) {
-                    DebugLog.errorProduction("BootReceiver", 
-                        "WRITE_SECURE_SETTINGS not granted — cannot auto-enable accessibility service. " +
-                        "Grant via ADB: adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS")
-                }
-            } else {
-                DebugLog.d("BootReceiver", "Accessibility service already enabled")
-            }
-        } catch (e: Exception) {
-            DebugLog.errorProduction("BootReceiver", "Failed to re-enable accessibility: ${e.message}")
-        }
+        ensureAccessibilityIfDeviceOwner(context)
     }
 
     /**
@@ -558,13 +604,6 @@ class BootReceiver : BroadcastReceiver() {
     /**
      * Read managed apps from AsyncStorage and return those with allowAccessibility=true.
      */
-    private fun getManagedAppsWithAccessibility(context: Context): List<String> {
-        return getManagedAppsFiltered(context) { it.optBoolean("allowAccessibility", false) }
-    }
-
-    /**
-     * Read managed apps from AsyncStorage and return those with launchOnBoot=true.
-     */
     private fun getManagedAppsForBoot(context: Context): List<String> {
         return getManagedAppsFiltered(context) { it.optBoolean("launchOnBoot", false) }
     }
@@ -574,40 +613,6 @@ class BootReceiver : BroadcastReceiver() {
      */
     private fun getManagedAppsForKeepAlive(context: Context): List<String> {
         return getManagedAppsFiltered(context) { it.optBoolean("keepAlive", false) }
-    }
-
-    /**
-     * Generic helper to read managed apps from AsyncStorage with a filter predicate.
-     */
-    private fun getManagedAppsFiltered(context: Context, predicate: (org.json.JSONObject) -> Boolean): List<String> {
-        return try {
-            val dbPath = context.getDatabasePath("RKStorage").absolutePath
-            val db = SQLiteDatabase.openDatabase(dbPath, null, SQLiteDatabase.OPEN_READONLY)
-            val cursor = db.rawQuery(
-                "SELECT value FROM catalystLocalStorage WHERE key = ?",
-                arrayOf("@kiosk_managed_apps")
-            )
-            val result = if (cursor.moveToFirst()) {
-                val json = cursor.getString(0) ?: "[]"
-                val apps = org.json.JSONArray(json)
-                val packages = mutableListOf<String>()
-                for (i in 0 until apps.length()) {
-                    val app = apps.getJSONObject(i)
-                    if (predicate(app)) {
-                        packages.add(app.getString("packageName"))
-                    }
-                }
-                packages
-            } else {
-                emptyList()
-            }
-            cursor.close()
-            db.close()
-            result
-        } catch (e: Exception) {
-            DebugLog.d("BootReceiver", "Could not read managed apps: ${e.message}")
-            emptyList()
-        }
     }
 
     /**

@@ -345,6 +345,7 @@ class MainActivity : ReactActivity() {
     // Android keeps a single pending request per activity, so separate calls swallowed each other
     // and the last prompt only showed after several launches.
     grantPhoneIdentityPermissions()
+    BootReceiver.ensureAccessibilityIfDeviceOwner(this)
     val toAsk = requestLocationPermission() + requestBluetoothPermissions() +
       requestWifiPermissions() + requestCameraPermission() + requestNotificationPermission()
     if (toAsk.isNotEmpty()) {
@@ -638,6 +639,14 @@ class MainActivity : ReactActivity() {
    */
   private fun applyDefaultLauncherPolicy() {
     if (!devicePolicyManager.isDeviceOwnerApp(packageName)) return
+    val prefs = getSharedPreferences("FreeKioskSettings", Context.MODE_PRIVATE)
+    val exitedOemPkg = prefs.getString("exited_oem_launcher_pkg", null)
+    if (!exitedOemPkg.isNullOrEmpty()) {
+      try {
+        devicePolicyManager.clearPackagePersistentPreferredActivities(adminComponent, exitedOemPkg)
+      } catch (_: Exception) {}
+      prefs.edit().remove("exited_oem_launcher_pkg").apply()
+    }
     val enabled = getAsyncStorageValue("@kiosk_default_launcher", "false") == "true"
     try {
       // Only ever clears persistent preferences set by THIS admin (we set none other than HOME),
@@ -793,43 +802,33 @@ class MainActivity : ReactActivity() {
       val allowNotifications = allowNotificationsValue == "true"
       val allowSystemInfoValue = getAsyncStorageValue("@kiosk_allow_system_info", "false")
       val allowSystemInfo = allowSystemInfoValue == "true"
+      val displayMode = getAsyncStorageValue("@kiosk_display_mode", "webview")
+      val externalAppMode = getAsyncStorageValue("@kiosk_external_app_mode", "single")
+      val defaultLauncher = getAsyncStorageValue("@kiosk_default_launcher", "false") == "true"
+      val allowMultiAppHome = LockTaskPolicyHelper.shouldEnableMultiAppHome(
+        displayMode,
+        externalAppMode,
+        defaultLauncher
+      )
       
       // Configure Lock Task features
       // GLOBAL_ACTIONS is included by default (Android's own default when setLockTaskFeatures is never called)
       // This prevents Samsung/OneUI from muting audio streams in lock task mode
       if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-        // Start with GLOBAL_ACTIONS as base (matches Android default behavior)
-        var lockTaskFeatures = DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
-        
-        // allowPowerButton=false means admin wants to BLOCK the power menu
-        if (!allowPowerButton) {
-          lockTaskFeatures = lockTaskFeatures and DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS.inv()
-        }
-        
-        // SYSTEM_INFO: shows non-interactive status bar info (time, battery)
-        if (allowSystemInfo) {
-          lockTaskFeatures = lockTaskFeatures or DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO
-        }
-        if (allowNotifications) {
-          lockTaskFeatures = lockTaskFeatures or DevicePolicyManager.LOCK_TASK_FEATURE_NOTIFICATIONS
-          // Android requires HOME feature when NOTIFICATIONS is enabled
-          lockTaskFeatures = lockTaskFeatures or DevicePolicyManager.LOCK_TASK_FEATURE_HOME
-        }
-
-        // #208 — Keep the system keyguard alive while in lock task so a native Android
-        // screen-lock (PIN/pattern/password) actually prompts after the screen turns off
-        // and back on. Without LOCK_TASK_FEATURE_KEYGUARD, Android DISABLES the keyguard in
-        // LockTask mode, so the configured screen-lock never appears in multi-app/kiosk mode.
-        // Gated on the opt-in "System screen-lock compatibility" setting AND a secure lock
-        // actually being set (same gate as the boot path in BootReceiver).
         val screenLockCompat = BootReceiver.readScreenLockCompatFlag(this) && BootReceiver.isDeviceSecure(this)
-        if (screenLockCompat) {
-          lockTaskFeatures = lockTaskFeatures or DevicePolicyManager.LOCK_TASK_FEATURE_KEYGUARD
-        }
+        val lockTaskFeatures = LockTaskPolicyHelper.computeLockTaskFeatures(
+          allowPowerButton = allowPowerButton,
+          allowNotifications = allowNotifications,
+          allowSystemInfo = allowSystemInfo,
+          allowMultiAppHome = allowMultiAppHome,
+          screenLockCompat = screenLockCompat
+        )
 
         devicePolicyManager.setLockTaskFeatures(adminComponent, lockTaskFeatures)
-        DebugLog.d("MainActivity", "Lock task features set: blockPowerButton=${!allowPowerButton}, notifications=$allowNotifications, systemInfo=$allowSystemInfo, keyguard=$screenLockCompat (flags=$lockTaskFeatures)")
+        DebugLog.d("MainActivity", "Lock task features set: blockPowerButton=${!allowPowerButton}, notifications=$allowNotifications, systemInfo=$allowSystemInfo, multiAppHome=$allowMultiAppHome, keyguard=$screenLockCompat (flags=$lockTaskFeatures)")
       }
+
+      LockTaskPolicyHelper.applyStatusBarPolicy(devicePolicyManager, adminComponent, allowNotifications)
       
       // Safety net: force unmute audio streams after configuring lock task
       // Samsung/OneUI devices may mute audio in LOCK_TASK_MODE_LOCKED
@@ -885,6 +884,7 @@ class MainActivity : ReactActivity() {
         )
         DebugLog.d("MainActivity", "Lock task features restored to defaults")
       }
+      LockTaskPolicyHelper.applyStatusBarPolicy(devicePolicyManager, adminComponent, allowNotifications = true)
 
       val samsungUpdateApps = arrayOf(
         "com.samsung.android.app.updatecenter",
@@ -940,18 +940,29 @@ class MainActivity : ReactActivity() {
       registerVolumeChangeReceiver()
     }
 
-    // Vérifier si c'est un retour volontaire (depuis l'intent de l'overlay - 5 taps ou Home)
+    // Vérifier si c'est un retour volontaire (depuis l'intent de l'overlay - 5 taps, Volume+ ou Home)
+    val isMultiAppMode = getAsyncStorageValue("@kiosk_external_app_mode", "single") == "multi"
     val voluntaryReturn = intent?.getBooleanExtra("voluntaryReturn", false) ?: false
     val navigateToPin = intent?.getBooleanExtra("navigateToPin", false) ?: false
     val returnToKioskHome = intent?.getBooleanExtra("returnToKioskHome", false) ?: false
+    val pinEventAlreadySent = intent?.getBooleanExtra("pinEventAlreadySent", false) ?: false
+    val isCategoryHomeReturn =
+      intent?.action == Intent.ACTION_MAIN &&
+      intent.hasCategory(Intent.CATEGORY_HOME) &&
+      isExternalAppMode &&
+      isMultiAppMode
 
-    if (voluntaryReturn || returnToKioskHome) {
+    if (voluntaryReturn || returnToKioskHome || navigateToPin || isCategoryHomeReturn) {
       // Reset les flags pour les prochains resumes
       intent?.removeExtra("voluntaryReturn")
       intent?.removeExtra("navigateToPin")
       intent?.removeExtra("returnToKioskHome")
+      intent?.removeExtra("pinEventAlreadySent")
       isVoluntaryReturn = true
-      DebugLog.d("MainActivity", "Voluntary return detected, will navigate to PIN: $navigateToPin, homeReturn: $returnToKioskHome")
+      if (navigateToPin) {
+        blockAutoRelaunch = true
+      }
+      DebugLog.d("MainActivity", "Voluntary return detected, will navigate to PIN: $navigateToPin, homeReturn: $returnToKioskHome, categoryHome: $isCategoryHomeReturn")
     }
 
     // Screensaver activated in External App mode: KioskModule.bringToFront() set this flag.
@@ -980,13 +991,16 @@ class MainActivity : ReactActivity() {
       stopOverlayService()
     }
 
-    if (returnToKioskHome) {
+    if (returnToKioskHome || isCategoryHomeReturn) {
       sendAppReturnedEvent(voluntary = true, homeReturn = true)
+    } else if (navigateToPin && !pinEventAlreadySent) {
+      sendAppReturnedEvent(voluntary = true)
+      Handler(Looper.getMainLooper()).postDelayed({
+        sendNavigateToPinEvent()
+      }, 150L)
     }
 
-    // NOTE: navigateToPin event is now sent directly by OverlayService via KioskModule.
-    // The backup send from handleNavigationIntent (500ms) handles edge cases.
-    // No need for a third send here.
+    // NOTE: navigateToPin from OverlayService sets pinEventAlreadySent=true after emitting directly.
 
     val kioskEnabled = isKioskEnabled()
 
@@ -1008,7 +1022,6 @@ class MainActivity : ReactActivity() {
     // opened, or did nothing at all when the setting is empty. Multi-app always returns to
     // the FreeKiosk grid instead, which is what the JS side does (KioskScreen: "Multi-app
     // mode: ALWAYS return to grid, never relaunch any specific app").
-    val isMultiAppMode = getAsyncStorageValue("@kiosk_external_app_mode", "single") == "multi"
 
     if (isExternalAppMode && !isMultiAppMode && !isVoluntaryReturn && kioskEnabled && backButtonMode == "immediate") {
       // Relaunch the external app directly if possible
@@ -1372,6 +1385,49 @@ class MainActivity : ReactActivity() {
   private val remoteBackTimeout = 2000L
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    // Intercept hardware Volume Up N-tap before any focused RN child/WebView can swallow it.
+    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+      if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+        val returnMode = getAsyncStorageValue("@kiosk_return_mode", "tap_anywhere")
+        val volumeUp5TapEnabled =
+          getAsyncStorageValue("@kiosk_volume_up_5tap_enabled", "true") == "true"
+
+        if ((returnMode == "volume_only" || volumeUp5TapEnabled) && kioskScreenActive) {
+          val requiredTaps =
+            getAsyncStorageValue("@kiosk_return_tap_count", "5").toIntOrNull()?.coerceIn(2, 20) ?: 5
+          val tapTimeoutMs =
+            getAsyncStorageValue("@kiosk_return_tap_timeout", "2000").toLongOrNull()?.coerceIn(500L, 5000L)
+              ?: volumeUpTapTimeout
+          val currentTime = System.currentTimeMillis()
+
+          if (currentTime - volumeUpLastTapTime > tapTimeoutMs) {
+            volumeUpTapCount = 0
+          }
+
+          volumeUpTapCount++
+          volumeUpLastTapTime = currentTime
+
+          android.util.Log.d(
+            "MainActivity",
+            "Volume Up pressed! Count: $volumeUpTapCount/$requiredTaps"
+          )
+
+          if (volumeUpTapCount >= requiredTaps) {
+            volumeUpTapCount = 0
+            blockAutoRelaunch = true
+
+            Handler(Looper.getMainLooper()).postDelayed({
+              sendNavigateToPinEvent()
+            }, 100)
+
+            return true
+          }
+        }
+      } else if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+        volumeUpTapCount = 0
+      }
+    }
+
     if (isTelevision && kioskScreenActive && event.keyCode == KeyEvent.KEYCODE_BACK &&
         event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
       val now = System.currentTimeMillis()
@@ -1433,51 +1489,6 @@ class MainActivity : ReactActivity() {
 
     if (!isVolumeUp && !isVolumeDown) {
       return super.onKeyDown(keyCode, event)
-    }
-
-    val isInitialPress = event == null || event.repeatCount == 0
-
-    // Preserve Volume Up N-tap shortcut (used by volume_up_5tap toggle and volume_only return mode).
-    if (isVolumeUp && isInitialPress) {
-      val returnMode = getAsyncStorageValue("@kiosk_return_mode", "tap_anywhere")
-      val volumeUp5TapEnabled =
-        getAsyncStorageValue("@kiosk_volume_up_5tap_enabled", "true") == "true"
-
-      if ((returnMode == "volume_only" || volumeUp5TapEnabled) && kioskScreenActive) {
-        val requiredTaps =
-          getAsyncStorageValue("@kiosk_return_tap_count", "5").toIntOrNull()?.coerceIn(2, 20) ?: 5
-        val tapTimeoutMs =
-          getAsyncStorageValue("@kiosk_return_tap_timeout", "2000").toLongOrNull()?.coerceIn(500L, 5000L)
-            ?: volumeUpTapTimeout
-        val currentTime = System.currentTimeMillis()
-
-        if (currentTime - volumeUpLastTapTime > tapTimeoutMs) {
-          volumeUpTapCount = 0
-        }
-
-        volumeUpTapCount++
-        volumeUpLastTapTime = currentTime
-
-        android.util.Log.d(
-          "MainActivity",
-          "Volume Up pressed! Count: $volumeUpTapCount/$requiredTaps"
-        )
-
-        if (volumeUpTapCount >= requiredTaps) {
-          volumeUpTapCount = 0
-          blockAutoRelaunch = true
-
-          Handler(Looper.getMainLooper()).postDelayed({
-            sendNavigateToPinEvent()
-          }, 100)
-
-          return true
-        }
-      }
-    }
-
-    if (isVolumeDown && isInitialPress) {
-      volumeUpTapCount = 0
     }
 
     // Fall back to normal volume behavior if the policy cannot be read.

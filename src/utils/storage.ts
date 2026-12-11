@@ -274,6 +274,8 @@ export const KEYS = {
   CLOUD_ENROLLED: '@cloud_enrolled',
   // Set once the user closes the "manage your tablets from the cloud" banner in Settings.
   CLOUD_PROMO_DISMISSED: '@cloud_promo_dismissed',
+  // Device name assigned by KioskCloud (persisted from enroll & heartbeat for display on PIN screen).
+  CLOUD_DEVICE_NAME: '@cloud_device_name',
 };
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
@@ -4812,6 +4814,30 @@ export const StorageService = {
     } catch (error) {
       console.error('Error getting lockscreen rotation lock enabled:', error);
       return false;
+    }
+  },
+
+  saveCloudDeviceName: async (name: string | null): Promise<void> => {
+    try {
+      const trimmed = typeof name === 'string' ? name.trim() : '';
+      if (trimmed) {
+        await AsyncStorage.setItem(KEYS.CLOUD_DEVICE_NAME, trimmed);
+      } else {
+        await AsyncStorage.removeItem(KEYS.CLOUD_DEVICE_NAME);
+      }
+    } catch (error) {
+      console.error('Error saving cloud device name:', error);
+    }
+  },
+
+  getCloudDeviceName: async (): Promise<string | null> => {
+    try {
+      const value = await AsyncStorage.getItem(KEYS.CLOUD_DEVICE_NAME);
+      const trimmed = typeof value === 'string' ? value.trim() : '';
+      return trimmed || null;
+    } catch (error) {
+      console.error('Error getting cloud device name:', error);
+      return null;
     }
   },
 

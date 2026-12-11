@@ -418,7 +418,7 @@
       "webviewMode": "WebView",
       "mediaPlayerMode": "Odtwarzacz multimediów",
       "showHomeButton": "Przycisk Home (Kiosk)",
-      "showHomeButtonHint": "Wyświetl przycisk Home na pasku stanu nad zewnętrznymi aplikacjami, aby wrócić do ekranu Kiosk bez kodu PIN"
+      "showHomeButtonHint": "Pokaż przyciski Ostatnie aplikacje, Home i Wstecz na dole nad aplikacjami zewnętrznymi. Home wraca do Kiosk bez kodu PIN."
     },
     "zoom": {
       "title": "Powiększenie strony WWW",

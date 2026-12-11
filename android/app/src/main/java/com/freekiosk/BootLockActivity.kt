@@ -189,28 +189,31 @@ class BootLockActivity : Activity() {
             // stays backgrounded, so that upgrade is delayed or never applied — leaving the
             // notification panel and status bar disabled after a reboot (#191). Applying the
             // full feature set here makes them correct from the first lock-task session.
+            val allowNotifications = readAsyncStorageValue("@kiosk_allow_notifications", "false") == "true"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val allowPowerButton = readAsyncStorageValue("@kiosk_allow_power_button", "true") == "true"
-                val allowNotifications = readAsyncStorageValue("@kiosk_allow_notifications", "false") == "true"
                 val allowSystemInfo = readAsyncStorageValue("@kiosk_allow_system_info", "false") == "true"
-
-                // GLOBAL_ACTIONS is the base (Android default; prevents Samsung audio mute).
-                var features = DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
-                // allowPowerButton=false means the admin wants to BLOCK the power menu.
-                if (!allowPowerButton) {
-                    features = features and DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS.inv()
-                }
-                if (allowSystemInfo) {
-                    features = features or DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO
-                }
-                if (allowNotifications) {
-                    features = features or DevicePolicyManager.LOCK_TASK_FEATURE_NOTIFICATIONS
-                    // Android requires HOME when NOTIFICATIONS is enabled.
-                    features = features or DevicePolicyManager.LOCK_TASK_FEATURE_HOME
-                }
+                val displayMode = readAsyncStorageValue("@kiosk_display_mode", "webview")
+                val externalAppMode = readAsyncStorageValue("@kiosk_external_app_mode", "single")
+                val defaultLauncher = readAsyncStorageValue("@kiosk_default_launcher", "false") == "true"
+                val allowMultiAppHome = LockTaskPolicyHelper.shouldEnableMultiAppHome(
+                    displayMode,
+                    externalAppMode,
+                    defaultLauncher
+                )
+                val screenLockCompat = BootReceiver.readScreenLockCompatFlag(this) &&
+                    BootReceiver.isDeviceSecure(this)
+                val features = LockTaskPolicyHelper.computeLockTaskFeatures(
+                    allowPowerButton = allowPowerButton,
+                    allowNotifications = allowNotifications,
+                    allowSystemInfo = allowSystemInfo,
+                    allowMultiAppHome = allowMultiAppHome,
+                    screenLockCompat = screenLockCompat
+                )
                 dpm.setLockTaskFeatures(admin, features)
-                DebugLog.d(TAG, "Lock-task features at boot: blockPowerButton=${!allowPowerButton}, notifications=$allowNotifications, systemInfo=$allowSystemInfo (flags=$features)")
+                DebugLog.d(TAG, "Lock-task features at boot: blockPowerButton=${!allowPowerButton}, notifications=$allowNotifications, systemInfo=$allowSystemInfo, multiAppHome=$allowMultiAppHome (flags=$features)")
             }
+            LockTaskPolicyHelper.applyStatusBarPolicy(dpm, admin, allowNotifications)
 
             startLockTask()
             DebugLog.d(TAG, "Lock-task started with whitelist: ${unique.toList()}")
