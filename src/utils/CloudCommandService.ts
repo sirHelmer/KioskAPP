@@ -20,7 +20,7 @@ import { NativeModules } from 'react-native';
 import RNFS from 'react-native-fs';
 
 import { ApiService, ActionResult } from './ApiService';
-import { getCloudCredentials, CloudCredentials } from './secureStorage';
+import { getCloudCredentials, saveCloudCredentials, CloudCredentials } from './secureStorage';
 import { StorageService } from './storage';
 import ManagedAppInstaller from './ManagedAppInstaller';
 
@@ -236,6 +236,9 @@ class CloudCommandServiceClass {
     if (cmd.type === 'add_wifi_network') {
       return this.saveWifiNetwork(cmd.params || {});
     }
+    if (cmd.type === 'update_cloud_url') {
+      return this.updateCloudUrl(cmd.params || {}, c);
+    }
 
     const mapper = COMMAND_MAP[cmd.type];
     if (!mapper) {
@@ -252,6 +255,73 @@ class CloudCommandServiceClass {
     } catch (error: any) {
       return { ok: false, error: error?.message ?? String(error) };
     }
+  }
+
+  /**
+   * Two-phase remote Cloud URL migration:
+   * 1) Probe the new HTTPS endpoint with device credentials before mutating Keystore.
+   * 2) Persist the updated cloudUrl in Keystore.
+   * 3) Return verification metadata so pollCommands reports the ACK back to the old URL.
+   */
+  private async updateCloudUrl(
+    params: Record<string, any>,
+    currentCreds: CloudCredentials,
+  ): Promise<ActionResult> {
+    const rawUrl =
+      typeof params.new_cloud_url === 'string'
+        ? params.new_cloud_url
+        : typeof params.cloud_url === 'string'
+          ? params.cloud_url
+          : typeof params.url === 'string'
+            ? params.url
+            : '';
+    const newCloudUrl = rawUrl.trim().replace(/\/+$/, '');
+    if (
+      !newCloudUrl ||
+      newCloudUrl.includes('@') ||
+      /\s/.test(newCloudUrl) ||
+      !/^https:\/\/[a-zA-Z0-9.-]+(:\d+)?(\/.*)?$/.test(newCloudUrl)
+    ) {
+      return { ok: false, error: 'Invalid new_cloud_url: an HTTPS URL without credentials is required' };
+    }
+
+    const rawProbe = typeof params.probe_path === 'string' ? params.probe_path.trim() : '/api/v1/health';
+    const probePath = rawProbe.startsWith('/') ? rawProbe : '/api/v1/health';
+
+    try {
+      const probeRes = await fetch(`${newCloudUrl}${probePath}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${currentCreds.apiKey}` },
+      });
+      if (!probeRes.ok) {
+        return {
+          ok: false,
+          error: `Target Cloud URL health probe failed: HTTP ${probeRes.status}`,
+        };
+      }
+    } catch (error: any) {
+      return {
+        ok: false,
+        error: `Target Cloud URL unreachable: ${error?.message ?? String(error)}`,
+      };
+    }
+
+    const saved = await saveCloudCredentials({
+      ...currentCreds,
+      cloudUrl: newCloudUrl,
+    });
+    if (!saved) {
+      return { ok: false, error: 'Failed to persist new cloud URL in Keystore' };
+    }
+
+    return {
+      ok: true,
+      result: {
+        previous_cloud_url: currentCreds.cloudUrl,
+        new_cloud_url: newCloudUrl,
+        verified: true,
+      },
+    };
   }
 
   /**
