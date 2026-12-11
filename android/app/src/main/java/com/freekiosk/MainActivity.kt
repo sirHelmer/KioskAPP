@@ -1401,15 +1401,21 @@ class MainActivity : ReactActivity() {
 
     val isInitialPress = event == null || event.repeatCount == 0
 
-    // Preserve the existing five-press Volume Up shortcut.
+    // Preserve Volume Up N-tap shortcut (used by volume_up_5tap toggle and volume_only return mode).
     if (isVolumeUp && isInitialPress) {
+      val returnMode = getAsyncStorageValue("@kiosk_return_mode", "tap_anywhere")
       val volumeUp5TapEnabled =
         getAsyncStorageValue("@kiosk_volume_up_5tap_enabled", "true") == "true"
 
-      if (volumeUp5TapEnabled && kioskScreenActive) {
+      if ((returnMode == "volume_only" || volumeUp5TapEnabled) && kioskScreenActive) {
+        val requiredTaps =
+          getAsyncStorageValue("@kiosk_return_tap_count", "5").toIntOrNull()?.coerceIn(2, 20) ?: 5
+        val tapTimeoutMs =
+          getAsyncStorageValue("@kiosk_return_tap_timeout", "2000").toLongOrNull()?.coerceIn(500L, 5000L)
+            ?: volumeUpTapTimeout
         val currentTime = System.currentTimeMillis()
 
-        if (currentTime - volumeUpLastTapTime > volumeUpTapTimeout) {
+        if (currentTime - volumeUpLastTapTime > tapTimeoutMs) {
           volumeUpTapCount = 0
         }
 
@@ -1418,10 +1424,10 @@ class MainActivity : ReactActivity() {
 
         android.util.Log.d(
           "MainActivity",
-          "Volume Up pressed! Count: $volumeUpTapCount"
+          "Volume Up pressed! Count: $volumeUpTapCount/$requiredTaps"
         )
 
-        if (volumeUpTapCount >= 5) {
+        if (volumeUpTapCount >= requiredTaps) {
           volumeUpTapCount = 0
           blockAutoRelaunch = true
 

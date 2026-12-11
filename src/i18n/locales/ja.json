@@ -564,7 +564,11 @@
       "infoButtonMode": "設定を開くには、戻るボタン（{{position}}）を {{count}} 回タップします",
       "infoAnywhereMode": "設定を開くには、{{timeout}}以内に画面上のどこかを {{count}} 回タップします",
       "infoCornerMode": "設定を開くには、3 秒以内に、左上の隅を 2 回、続いて右下の隅を 2 回タップします",
-      "pinRequired": "（PIN が必要）"
+      "pinRequired": "（PIN が必要）",
+      "volumeOnly": "音量アップ(+)のみ",
+      "volumeOnlyHint": "物理音量アップ(+)ボタンをN回押すだけで設定/PIN画面に戻ります（画面タップ無効）",
+      "numTapsHintVolumeOnly": "設定を開くために物理音量アップ(+)を押す回数",
+      "infoVolumeOnlyMode": "{{timeout}}以内に音量アップ(+)を{{count}}回押すと設定が開きます"
     },
     "touchBlocking": {
       "title": "タッチのブロック",
@@ -639,7 +643,8 @@
       "invisible": "（非表示）",
       "visualIndicator": "（目印が表示されます）",
       "recentApps": "• または、最近使用したアプリの一覧を使います",
-      "volumeAlt": "• または、音量の上げ下げボタンを {{count}} 回すばやく押します"
+      "volumeAlt": "• または、音量の上げ下げボタンを {{count}} 回すばやく押します",
+      "volumeOnlyLine": "• {{timeout}}以内に音量アップ(+)を{{count}}回押す（画面タップ戻りなし）"
     }
   },
   "advanced": {

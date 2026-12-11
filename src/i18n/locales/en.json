@@ -564,7 +564,11 @@
       "infoButtonMode": "Tap the return button ({{position}}) {{count}} times to access settings",
       "infoAnywhereMode": "Tap anywhere on screen {{count}} times within {{timeout}} to access settings",
       "infoCornerMode": "Tap the top-left corner twice, then the bottom-right corner twice, within 3 seconds to access settings",
-      "pinRequired": " (PIN required)"
+      "pinRequired": " (PIN required)",
+      "volumeOnly": "Volume + Only",
+      "volumeOnlyHint": "Return to PIN/settings exclusively by pressing the physical Volume Up button N times (no touch overlay)",
+      "numTapsHintVolumeOnly": "Press physical Volume Up (+) this many times to access settings",
+      "infoVolumeOnlyMode": "Press Volume Up (+) {{count}} times within {{timeout}} to access settings"
     },
     "touchBlocking": {
       "title": "Touch Blocking",
@@ -639,7 +643,8 @@
       "invisible": " (invisible)",
       "visualIndicator": " (visual indicator visible)",
       "recentApps": "• Or use the recent apps selector",
-      "volumeAlt": "• Or press Volume Up/Down {{count}} times rapidly"
+      "volumeAlt": "• Or press Volume Up/Down {{count}} times rapidly",
+      "volumeOnlyLine": "• Press physical Volume Up (+) {{count}} times within {{timeout}} (no touch return trigger)"
     }
   },
   "advanced": {

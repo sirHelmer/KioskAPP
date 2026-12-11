@@ -564,7 +564,11 @@
       "infoButtonMode": "Tik {{count}} keer op de terugknop ({{position}}) om de instellingen te openen",
       "infoAnywhereMode": "Tik {{count}} keer ergens op het scherm binnen {{timeout}} om de instellingen te openen",
       "infoCornerMode": "Tik twee keer in de linkerbovenhoek en daarna twee keer in de rechteronderhoek, binnen 3 seconden, om de instellingen te openen",
-      "pinRequired": " (pincode vereist)"
+      "pinRequired": " (pincode vereist)",
+      "volumeOnly": "Alleen Volume +",
+      "volumeOnlyHint": "Keer uitsluitend terug naar het PIN-/instellingenscherm door N keer op de fysieke knop Volume + te drukken (geen aanraakzone)",
+      "numTapsHintVolumeOnly": "Druk zo vaak op de fysieke knop Volume + om instellingen te openen",
+      "infoVolumeOnlyMode": "Druk {{count}} keer op Volume + binnen {{timeout}} om instellingen te openen"
     },
     "touchBlocking": {
       "title": "Aanraakblokkering",
@@ -639,7 +643,8 @@
       "invisible": " (onzichtbaar)",
       "visualIndicator": " (visuele indicator zichtbaar)",
       "recentApps": "• Of gebruik de selector voor recente apps",
-      "volumeAlt": "• Of druk {{count}} keer snel op Volume omhoog/omlaag"
+      "volumeAlt": "• Of druk {{count}} keer snel op Volume omhoog/omlaag",
+      "volumeOnlyLine": "• Druk {{count}} keer op Volume + binnen {{timeout}} (geen aanraakgebied voor terugkeer)"
     }
   },
   "advanced": {

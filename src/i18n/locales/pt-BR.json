@@ -564,7 +564,11 @@
       "infoButtonMode": "Toque no botão de retorno ({{position}}) {{count}} vezes para acessar as configurações",
       "infoAnywhereMode": "Toque {{count}} vezes em qualquer lugar da tela em até {{timeout}} para acessar as configurações",
       "infoCornerMode": "Toque duas vezes no canto superior esquerdo e depois duas vezes no inferior direito, em até 3 segundos, para acessar as configurações",
-      "pinRequired": " (PIN necessário)"
+      "pinRequired": " (PIN necessário)",
+      "volumeOnly": "Somente Volume +",
+      "volumeOnlyHint": "Retornar à tela de PIN/configurações exclusivamente pressionando o botão físico Volume + N vezes (sem toques ou botão na tela)",
+      "numTapsHintVolumeOnly": "Pressione o botão físico Volume + esta quantidade de vezes para acessar as configurações",
+      "infoVolumeOnlyMode": "Pressione Volume + {{count}} vezes em até {{timeout}} para acessar as configurações"
     },
     "touchBlocking": {
       "title": "Bloqueio de toque",
@@ -639,7 +643,8 @@
       "invisible": " (invisível)",
       "visualIndicator": " (indicador visual visível)",
       "recentApps": "• Ou use o seletor de apps recentes",
-      "volumeAlt": "• Ou pressione Volume +/- {{count}} vezes rapidamente"
+      "volumeAlt": "• Ou pressione Volume +/- {{count}} vezes rapidamente",
+      "volumeOnlyLine": "• Pressione o botão físico Volume + {{count}} vezes em até {{timeout}} (sem retorno por toque na tela)"
     }
   },
   "advanced": {

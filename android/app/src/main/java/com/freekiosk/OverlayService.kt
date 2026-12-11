@@ -482,6 +482,8 @@ class OverlayService : Service() {
         if (returnMode == "button") {
             DebugLog.d("OverlayService", "Creating BUTTON mode overlay")
             createButtonModeOverlay()
+        } else if (returnMode == "volume_only") {
+            DebugLog.d("OverlayService", "VOLUME_ONLY mode - skipping touch return overlay")
         } else {
             DebugLog.d("OverlayService", "Creating TAP_ANYWHERE mode overlay")
             createTapAnywhereModeOverlay()

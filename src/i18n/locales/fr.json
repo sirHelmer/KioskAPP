@@ -564,7 +564,11 @@
       "infoButtonMode": "Touchez le bouton retour ({{position}}) {{count}} fois pour accéder aux réglages",
       "infoAnywhereMode": "Touchez n'importe où sur l'écran {{count}} fois en {{timeout}} pour accéder aux réglages",
       "infoCornerMode": "Touchez deux fois le coin supérieur gauche, puis deux fois le coin inférieur droit, en moins de 3 secondes pour accéder aux réglages",
-      "pinRequired": " (PIN requis)"
+      "pinRequired": " (PIN requis)",
+      "volumeOnly": "Volume + uniquement",
+      "volumeOnlyHint": "Revenir à l’écran PIN/paramètres uniquement en appuyant N fois sur le bouton physique Volume + (sans zone tactile)",
+      "numTapsHintVolumeOnly": "Appuyez ce nombre de fois sur le bouton physique Volume + pour ouvrir les paramètres",
+      "infoVolumeOnlyMode": "Appuyez {{count}} fois sur Volume + en {{timeout}} pour ouvrir les paramètres"
     },
     "touchBlocking": {
       "title": "Blocage tactile",
@@ -639,7 +643,8 @@
       "invisible": " (invisible)",
       "visualIndicator": " (indicateur visuel visible)",
       "recentApps": "• Ou utilisez le sélecteur d'applications récentes",
-      "volumeAlt": "• Ou appuyez sur Volume haut/bas {{count}} fois rapidement"
+      "volumeAlt": "• Ou appuyez sur Volume haut/bas {{count}} fois rapidement",
+      "volumeOnlyLine": "• Appuyez {{count}} fois sur Volume + en {{timeout}} (aucun déclencheur tactile)"
     }
   },
   "advanced": {

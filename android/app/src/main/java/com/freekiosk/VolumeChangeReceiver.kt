@@ -53,22 +53,36 @@ class VolumeChangeReceiver : BroadcastReceiver() {
     }
     
     private fun checkVolume5Tap(context: Context, currentVolume: Int) {
-        // Check if feature is enabled — user-controlled toggle, same default for all modes.
-        // In App mode this can cause accidental triggers during normal volume adjustment;
-        // the toggle is visible in all modes so users can disable it explicitly.
+        val returnMode = getAsyncStorageValue(context, "@kiosk_return_mode", "tap_anywhere")
+        val isVolumeOnly = returnMode == "volume_only"
+
+        // When AccessibilityService is active, it intercepts raw hardware KEYCODE_VOLUME_UP
+        // events directly (even at 100% or locked volume), so skip broadcast fallback counting
+        // to prevent double counting.
+        if (isVolumeOnly && FreeKioskAccessibilityService.isRunning()) {
+            lastVolume = currentVolume
+            return
+        }
+
+        // Check if feature is enabled — user-controlled toggle, OR forced active in volume_only mode.
         val volumeUp5TapEnabled = getAsyncStorageValue(context, "@kiosk_volume_up_5tap_enabled", "true") == "true"
 
-        if (!volumeUp5TapEnabled) {
+        if (!isVolumeOnly && !volumeUp5TapEnabled) {
             Log.d(TAG, "Volume N-tap feature is disabled")
             lastVolume = currentVolume
             return
         }
         
-        // Get required tap count from storage (default 5)
+        // Get required tap count and timeout from storage (defaults 5 taps / 2000ms)
         val requiredTaps = try {
             getAsyncStorageValue(context, "@kiosk_return_tap_count", "5").toInt().coerceIn(2, 20)
         } catch (e: Exception) {
             5
+        }
+        val tapTimeoutMs = try {
+            getAsyncStorageValue(context, "@kiosk_return_tap_timeout", "2000").toLong().coerceIn(500L, 5000L)
+        } catch (e: Exception) {
+            volumeChangeTapTimeout
         }
         
         // Check if we're in lock task mode (kiosk mode active)
@@ -81,11 +95,18 @@ class VolumeChangeReceiver : BroadcastReceiver() {
         
         // Check if volume actually changed (not just a duplicate event)
         if (lastVolume >= 0 && currentVolume != lastVolume) {
+            if (isVolumeOnly && currentVolume < lastVolume) {
+                // In volume_only fallback mode, only Volume UP counts; Volume DOWN resets sequence.
+                volumeChangeTapCount = 0
+                lastVolume = currentVolume
+                return
+            }
+
             val currentTime = System.currentTimeMillis()
             val timeSinceLastTap = currentTime - volumeChangeLastTapTime
             
             // Reset counter if timeout exceeded
-            if (timeSinceLastTap > volumeChangeTapTimeout) {
+            if (timeSinceLastTap > tapTimeoutMs) {
                 volumeChangeTapCount = 0
             }
             

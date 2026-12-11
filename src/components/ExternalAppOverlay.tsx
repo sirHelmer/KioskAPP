@@ -103,8 +103,9 @@ const ExternalAppOverlay: React.FC<ExternalAppOverlayProps> = ({
 
   // tap_anywhere mode: N-tap with spatial proximity check (identical to WebView).
   // corner_sequence is WebView/media only: here it falls back to N taps, never to no way back.
+  // button and volume_only never trigger return on arbitrary grid taps.
   const handleGridTouch = useCallback((event: any) => {
-    if (returnMode === 'button') return;
+    if (returnMode === 'button' || returnMode === 'volume_only') return;
 
     const tapX = event.nativeEvent.pageX ?? 0;
     const tapY = event.nativeEvent.pageY ?? 0;
