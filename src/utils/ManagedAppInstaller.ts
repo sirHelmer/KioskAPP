@@ -14,6 +14,14 @@ function getNativeInstaller() {
   return NativeModules?.ManagedAppInstaller;
 }
 
+/**
+ * Returns true when a package URL or filename points to a Split APK archive (.apks/.xapk/.zip).
+ */
+export function isSplitApkArchive(urlOrFilename: string): boolean {
+  const clean = urlOrFilename.trim().split(/[?#]/)[0].toLowerCase();
+  return clean.endsWith('.apks') || clean.endsWith('.xapk') || clean.endsWith('.zip');
+}
+
 export const ManagedAppInstaller = {
   /** Whether silent install is possible (Device Owner mode). */
   async isDeviceOwner(): Promise<boolean> {
