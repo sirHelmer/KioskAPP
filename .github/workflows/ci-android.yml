@@ -1,0 +1,218 @@
+name: CI — Testes e Build Android
+
+on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+      - 'fix/**'
+      - 'prod/**'
+    paths-ignore:
+      - 'ProjectManager/**'
+      - 'docs/**'
+      - '**/*.md'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - 'ProjectManager/**'
+      - 'docs/**'
+      - '**/*.md'
+  workflow_dispatch:
+    inputs:
+      build_apk:
+        description: 'Gerar APKs de teste (full e cloudprovi) em Artifacts'
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: ci-android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  js-checks:
+    name: Lint, Typecheck e Testes JS
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run Jest unit tests
+        run: npm test -- --watchAll=false
+
+  android-unit-tests:
+    name: Testes Unitários Android (JVM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Prepare android/gradle.properties for CI
+        run: |
+          sed 's/^org\.gradle\.daemon=true$/org.gradle.daemon=false/' android/gradle.properties.template > android/gradle.properties
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Run Gradle JVM unit tests
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --no-daemon
+
+  android-build:
+    name: Build APK (${{ matrix.variant }})
+    needs: [js-checks, android-unit-tests]
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_apk) || github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            gradle_args: ''
+            apk_suffix: ''
+          - variant: cloudprovi
+            gradle_args: '-Pcloudprovi'
+            apk_suffix: '-cloudprovi'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Prepare android/gradle.properties for CI
+        run: |
+          sed 's/^org\.gradle\.daemon=true$/org.gradle.daemon=false/' android/gradle.properties.template > android/gradle.properties
+
+      - name: Configure release signing (when Secrets are set)
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/kioskapp-release.keystore"
+            chmod 600 "$RUNNER_TEMP/kioskapp-release.keystore"
+            KEYSTORE_PATH="$RUNNER_TEMP/kioskapp-release.keystore" node -e '
+              const fs = require("fs");
+              const esc = (v) => String(v).replace(/\\/g, "\\\\").replace(/\r|\n/g, "");
+              const lines = [
+                "",
+                `FREEKIOSK_UPLOAD_STORE_FILE=${esc(process.env.KEYSTORE_PATH)}`,
+                `FREEKIOSK_UPLOAD_STORE_PASSWORD=${esc(process.env.KEYSTORE_PASSWORD)}`,
+                `FREEKIOSK_UPLOAD_KEY_ALIAS=${esc(process.env.KEY_ALIAS)}`,
+                `FREEKIOSK_UPLOAD_KEY_PASSWORD=${esc(process.env.KEY_PASSWORD)}`
+              ].join("\n") + "\n";
+              fs.appendFileSync("android/gradle.properties", lines);
+            '
+            echo "SIGNING_MODE=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "SIGNING_MODE=debug-fallback" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Aviso de Assinatura (${{ matrix.variant }})"
+              echo ""
+              echo "Os Secrets de assinatura (\`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`) ainda nao estao configurados no GitHub."
+              echo "Este APK de CI foi assinado com \`debug.keystore\` e **nao serve para atualizacao OTA em producao**."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Build release APK (${{ matrix.variant }})
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease ${{ matrix.gradle_args }} --no-daemon
+
+      - name: Package APK and generate SHA-256
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          APK_DEST="$RUNNER_TEMP/out/KioskApp-ci${{ matrix.apk_suffix }}.apk"
+          cp "$APK_SRC" "$APK_DEST"
+          (cd "$RUNNER_TEMP/out" && sha256sum "KioskApp-ci${{ matrix.apk_suffix }}.apk" > "KioskApp-ci${{ matrix.apk_suffix }}.apk.sha256")
+          {
+            echo "### Build APK (${{ matrix.variant }})"
+            echo ""
+            echo "- Arquivo: \`KioskApp-ci${{ matrix.apk_suffix }}.apk\`"
+            echo "- Assinatura: \`${{ steps.signing.outputs.SIGNING_MODE }}\`"
+            echo "- SHA-256: \`$(cut -d' ' -f1 "$RUNNER_TEMP/out/KioskApp-ci${{ matrix.apk_suffix }}.apk.sha256")\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kioskapp-ci-${{ matrix.variant }}
+          path: ${{ runner.temp }}/out/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Cleanup sensitive files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/kioskapp-release.keystore" android/gradle.properties
