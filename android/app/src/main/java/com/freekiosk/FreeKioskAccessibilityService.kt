@@ -3,6 +3,10 @@ package com.freekiosk
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
@@ -671,20 +675,113 @@ class FreeKioskAccessibilityService : AccessibilityService() {
         }
     }
 
+    @Volatile
+    private var currentWindowPackage: String? = null
+    private var volumeUpTapCount = 0
+    private var volumeUpLastTapTime = 0L
+
+    private fun readAsyncStorageValue(key: String, defaultValue: String): String {
+        return try {
+            val dbPath = getDatabasePath("RKStorage").absolutePath
+            val db = SQLiteDatabase.openDatabase(dbPath, null, SQLiteDatabase.OPEN_READONLY)
+            val cursor = db.rawQuery("SELECT value FROM catalystLocalStorage WHERE key = ?", arrayOf(key))
+            val value = if (cursor.moveToFirst()) cursor.getString(0) ?: defaultValue else defaultValue
+            cursor.close()
+            db.close()
+            value
+        } catch (_: Exception) {
+            defaultValue
+        }
+    }
+
+    private fun isInLockTaskMode(): Boolean {
+        return try {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        if (event == null || event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) {
+            return super.onKeyEvent(event)
+        }
+
+        val keyCode = event.keyCode
+        if (keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) {
+            return super.onKeyEvent(event)
+        }
+
+        // Let MainActivity.onKeyDown handle key presses when FreeKiosk itself is in the foreground
+        // to avoid double-counting a single physical press.
+        val activePkg = try {
+            rootInActiveWindow?.packageName?.toString() ?: currentWindowPackage
+        } catch (_: Exception) {
+            currentWindowPackage
+        }
+        if (activePkg == packageName) {
+            return super.onKeyEvent(event)
+        }
+
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            volumeUpTapCount = 0
+            return super.onKeyEvent(event)
+        }
+
+        val returnMode = readAsyncStorageValue("@kiosk_return_mode", "tap_anywhere")
+        val volumeUp5TapEnabled = readAsyncStorageValue("@kiosk_volume_up_5tap_enabled", "true") == "true"
+        val shouldHandle = (returnMode == "volume_only" || volumeUp5TapEnabled) && isInLockTaskMode()
+        if (!shouldHandle) {
+            return super.onKeyEvent(event)
+        }
+
+        val requiredTaps = readAsyncStorageValue("@kiosk_return_tap_count", "5").toIntOrNull()?.coerceIn(2, 20) ?: 5
+        val tapTimeout = readAsyncStorageValue("@kiosk_return_tap_timeout", "2000").toLongOrNull()?.coerceIn(500L, 5000L) ?: 2000L
+        val now = System.currentTimeMillis()
+        if (now - volumeUpLastTapTime > tapTimeout) {
+            volumeUpTapCount = 0
+        }
+        volumeUpTapCount++
+        volumeUpLastTapTime = now
+
+        Log.d(TAG, "Hardware Volume Up over external app ($activePkg): $volumeUpTapCount/$requiredTaps")
+
+        if (volumeUpTapCount >= requiredTaps) {
+            volumeUpTapCount = 0
+            MainActivity.blockAutoRelaunch = true
+            try {
+                val intent = Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("navigateToPin", true)
+                    putExtra("voluntaryReturn", true)
+                }
+                startActivity(intent)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to navigate to PIN on Volume Up sequence: ${e.message}")
+            }
+            return true
+        }
+
+        val volumeMode = readAsyncStorageValue("@kiosk_volume_control_mode", "normal")
+        return volumeMode == "locked"
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         
-        // On API 33+, ensure InputMethod editor flag is set for text/key injection
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            try {
-                serviceInfo = serviceInfo.apply {
+        // Enable InputMethod editor (API 33+) and key-event filtering for Volume+ PIN return
+        try {
+            serviceInfo = serviceInfo.apply {
+                flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     flags = flags or AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
                 }
-                Log.i(TAG, "InputMethod editor flag enabled (API ${Build.VERSION.SDK_INT})")
-            } catch (e: Exception) {
-                Log.w(TAG, "Could not set InputMethod editor flag: ${e.message}")
             }
+            Log.i(TAG, "Accessibility flags updated (API ${Build.VERSION.SDK_INT})")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not update AccessibilityServiceInfo flags: ${e.message}")
         }
         
         Log.i(TAG, "FreeKiosk Accessibility Service connected (API ${Build.VERSION.SDK_INT})")
@@ -703,6 +800,7 @@ class FreeKioskAccessibilityService : AccessibilityService() {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString()
         if (pkg.isNullOrBlank()) return
+        currentWindowPackage = pkg
         try {
             BlockingOverlayManager.getInstance(this).setForegroundPackage(pkg)
         } catch (e: Exception) {

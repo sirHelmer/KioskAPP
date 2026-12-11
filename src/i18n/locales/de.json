@@ -562,7 +562,11 @@
       "infoButtonMode": "Tippe {{count}}-mal auf die Zurück-Schaltfläche ({{position}}), um die Einstellungen zu öffnen",
       "infoAnywhereMode": "Tippe {{count}}-mal innerhalb von {{timeout}} irgendwo auf den Bildschirm, um die Einstellungen zu öffnen",
       "infoCornerMode": "Zweimal in die linke obere Ecke, dann zweimal in die rechte untere Ecke tippen (innerhalb von 3 Sekunden), um die Einstellungen zu öffnen",
-      "pinRequired": " (PIN erforderlich)"
+      "pinRequired": " (PIN erforderlich)",
+      "volumeOnly": "Nur Lautstaerke +",
+      "volumeOnlyHint": "Einstellungen nur durch N-maliges Druecken der physischen Taste Lauter oeffnen (ohne Touch-Overlay)",
+      "numTapsHintVolumeOnly": "So oft physisch auf Lauter (+) druecken, um zu den Einstellungen zurueckzukehren",
+      "infoVolumeOnlyMode": "Physische Taste Lauter (+) {{count}} Mal innerhalb von {{timeout}} druecken, um Einstellungen zu oeffnen"
     },
     "touchBlocking": {
       "title": "Touch-Sperre",
@@ -637,7 +641,8 @@
       "invisible": " (unsichtbar)",
       "visualIndicator": " (visuelle Markierung sichtbar)",
       "recentApps": "• Oder verwende die Auswahl der letzten Apps",
-      "volumeAlt": "• Oder drücke {{count}}-mal schnell Lauter/Leiser"
+      "volumeAlt": "• Oder drücke {{count}}-mal schnell Lauter/Leiser",
+      "volumeOnlyLine": "• Taste Lauter (+) {{count}} Mal innerhalb von {{timeout}} druecken (kein Touch-Rueckkehrbereich)"
     }
   },
   "advanced": {

@@ -562,7 +562,11 @@
       "infoButtonMode": "Dotknij przycisku powrotu ({{position}}) {{count}} razy, aby otworzyć ustawienia",
       "infoAnywhereMode": "Dotknij {{count}} razy w dowolnym miejscu ekranu w ciągu {{timeout}}, aby otworzyć ustawienia",
       "infoCornerMode": "Stuknij dwa razy w lewy górny róg, a potem dwa razy w prawy dolny, w ciągu 3 sekund, aby otworzyć ustawienia",
-      "pinRequired": " (wymagany PIN)"
+      "pinRequired": " (wymagany PIN)",
+      "volumeOnly": "Tylko Głośność +",
+      "volumeOnlyHint": "Powrót do ekranu PIN/ustawień wyłącznie przez N-krotne naciśnięcie fizycznego przycisku Głośność + (bez strefy dotyku)",
+      "numTapsHintVolumeOnly": "Naciśnij tyle razy fizyczny przycisk Głośność +, aby otworzyć ustawienia",
+      "infoVolumeOnlyMode": "Naciśnij Głośność + {{count}} razy w ciągu {{timeout}}, aby otworzyć ustawienia"
     },
     "touchBlocking": {
       "title": "Blokowanie dotyku",
@@ -637,7 +641,8 @@
       "invisible": " (niewidoczny)",
       "visualIndicator": " (widoczny wskaźnik)",
       "recentApps": "• Lub użyj przełącznika ostatnich aplikacji",
-      "volumeAlt": "• Lub szybko naciśnij Głośniej/Ciszej {{count}} razy"
+      "volumeAlt": "• Lub szybko naciśnij Głośniej/Ciszej {{count}} razy",
+      "volumeOnlyLine": "• Naciśnij fizyczny przycisk Głośność + {{count}} razy w ciągu {{timeout}} (brak strefy dotykowej)"
     }
   },
   "advanced": {

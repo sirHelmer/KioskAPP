@@ -450,6 +450,12 @@ const SecurityTab: React.FC<SecurityTabProps> = ({
               icon: 'square-outline',
               hint: t('security.returnToSettings.fixedButtonHint'),
             },
+            {
+              value: 'volume_only',
+              label: t('security.returnToSettings.volumeOnly'),
+              icon: 'volume-high',
+              hint: t('security.returnToSettings.volumeOnlyHint'),
+            },
             ...(cornerAvailable ? [{
               value: 'corner_sequence',
               label: t('security.returnToSettings.cornerSequence'),
@@ -466,7 +472,13 @@ const SecurityTab: React.FC<SecurityTabProps> = ({
           <>
             <SettingsInput
               label={t('security.returnToSettings.numTaps')}
-              hint={returnModeShown === 'button' ? t('security.returnToSettings.numTapsHintButton') : t('security.returnToSettings.numTapsHintAnywhere')}
+              hint={
+                returnModeShown === 'button'
+                  ? t('security.returnToSettings.numTapsHintButton')
+                  : returnModeShown === 'volume_only'
+                  ? t('security.returnToSettings.numTapsHintVolumeOnly')
+                  : t('security.returnToSettings.numTapsHintAnywhere')
+              }
               value={returnTapCount}
               onChangeText={(text) => {
                 const filtered = text.replace(/[^0-9]/g, '');
@@ -522,16 +534,20 @@ const SecurityTab: React.FC<SecurityTabProps> = ({
         )}
 
         <>
-          <View style={styles.divider} />
-          <SettingsSwitch
-            label={t('security.returnToSettings.volumeAlt')}
-            icon="volume-high"
-            hint={displayMode === 'external_app'
-              ? t('security.returnToSettings.volumeAltHintExternal')
-              : t('security.returnToSettings.volumeAltHintOther')}
-            value={volumeUp5TapEnabled}
-            onValueChange={onVolumeUp5TapEnabledChange}
-          />
+          {returnModeShown !== 'volume_only' && (
+            <>
+              <View style={styles.divider} />
+              <SettingsSwitch
+                label={t('security.returnToSettings.volumeAlt')}
+                icon="volume-high"
+                hint={displayMode === 'external_app'
+                  ? t('security.returnToSettings.volumeAltHintExternal')
+                  : t('security.returnToSettings.volumeAltHintOther')}
+                value={volumeUp5TapEnabled}
+                onValueChange={onVolumeUp5TapEnabledChange}
+              />
+            </>
+          )}
 
           <View style={styles.divider} />
 
@@ -568,6 +584,11 @@ const SecurityTab: React.FC<SecurityTabProps> = ({
           <Text style={styles.infoText}>
             {returnModeShown === 'button'
               ? t('security.returnToSettings.infoButtonMode', { position: returnButtonPosition, count: returnTapCount || '5' })
+              : returnModeShown === 'volume_only'
+              ? t('security.returnToSettings.infoVolumeOnlyMode', {
+                  count: returnTapCount || '5',
+                  timeout: returnTapTimeout ? `${(parseInt(returnTapTimeout, 10) / 1000).toFixed(1)}s` : '1.5s',
+                })
               : returnModeShown === 'corner_sequence'
               ? t('security.returnToSettings.infoCornerMode')
               : t('security.returnToSettings.infoAnywhereMode', { count: returnTapCount || '5', timeout: returnTapTimeout ? `${(parseInt(returnTapTimeout, 10) / 1000).toFixed(1)}s` : '1.5s' })}
@@ -854,6 +875,11 @@ const SecurityTab: React.FC<SecurityTabProps> = ({
                 count: returnTapCount || '5',
                 invisible: overlayButtonVisible ? '' : t('security.returnInfo.invisible'),
               })
+            : returnModeShown === 'volume_only'
+            ? t('security.returnInfo.volumeOnlyLine', {
+                count: returnTapCount || '5',
+                timeout: returnTapTimeout ? `${(parseInt(returnTapTimeout, 10) / 1000).toFixed(1)}s` : '1.5s',
+              })
             : returnModeShown === 'corner_sequence'
             ? t('security.returnInfo.cornerLine')
             : t('security.returnInfo.anywhereLine', {
@@ -862,7 +888,7 @@ const SecurityTab: React.FC<SecurityTabProps> = ({
                 visual: overlayButtonVisible ? t('security.returnInfo.visualIndicator') : '',
               })}
           {!Platform.isTV && displayMode === 'external_app' && '\n' + t('security.returnInfo.recentApps')}
-          {!Platform.isTV && (displayMode === 'webview' || displayMode === 'media_player') && volumeUp5TapEnabled && '\n' + t('security.returnInfo.volumeAlt', { count: returnTapCount || '5' })}
+          {!Platform.isTV && (displayMode === 'webview' || displayMode === 'media_player') && returnModeShown !== 'volume_only' && volumeUp5TapEnabled && '\n' + t('security.returnInfo.volumeAlt', { count: returnTapCount || '5' })}
         </Text>
       </SettingsSection>
     </View>

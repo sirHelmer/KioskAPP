@@ -562,7 +562,11 @@
       "infoButtonMode": "点按返回按钮（{{position}}）{{count}} 次即可进入设置",
       "infoAnywhereMode": "在 {{timeout}} 内点按屏幕任意位置 {{count}} 次即可进入设置",
       "infoCornerMode": "3 秒内先点击左上角两次，再点击右下角两次，即可进入设置",
-      "pinRequired": "（需要 PIN）"
+      "pinRequired": "（需要 PIN）",
+      "volumeOnly": "仅音量+键",
+      "volumeOnlyHint": "仅通过连按物理音量+键N次返回PIN/设置界面（无屏幕触控触发区域）",
+      "numTapsHintVolumeOnly": "连按物理音量+键指定次数以打开设置",
+      "infoVolumeOnlyMode": "在 {{timeout}} 内按音量+键 {{count}} 次以打开设置"
     },
     "touchBlocking": {
       "title": "触摸屏蔽",
@@ -637,7 +641,8 @@
       "invisible": "（不可见）",
       "visualIndicator": "（显示可见指示）",
       "recentApps": "• 或使用最近应用选择器",
-      "volumeAlt": "• 或快速按音量加/减键 {{count}} 次"
+      "volumeAlt": "• 或快速按音量加/减键 {{count}} 次",
+      "volumeOnlyLine": "• 在 {{timeout}} 内按物理音量+键 {{count}} 次（无触控返回区域）"
     }
   },
   "advanced": {

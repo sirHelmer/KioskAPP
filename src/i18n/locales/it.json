@@ -562,7 +562,11 @@
       "infoButtonMode": "Tocca il pulsante di ritorno ({{position}}) {{count}} volte per accedere alle Impostazioni",
       "infoAnywhereMode": "Tocca {{count}} volte in qualsiasi punto dello schermo entro {{timeout}} per accedere alle Impostazioni",
       "infoCornerMode": "Tocca due volte l'angolo in alto a sinistra, poi due volte quello in basso a destra, entro 3 secondi per accedere alle impostazioni",
-      "pinRequired": " (PIN richiesto)"
+      "pinRequired": " (PIN richiesto)",
+      "volumeOnly": "Solo Volume +",
+      "volumeOnlyHint": "Torna alla schermata PIN/impostazioni esclusivamente premendo N volte il tasto fisico Volume + (nessun tocco sullo schermo)",
+      "numTapsHintVolumeOnly": "Premi questo numero di volte il tasto fisico Volume + per accedere alle impostazioni",
+      "infoVolumeOnlyMode": "Premi Volume + {{count}} volte entro {{timeout}} per accedere alle impostazioni"
     },
     "touchBlocking": {
       "title": "Blocco del tocco",
@@ -637,7 +641,8 @@
       "invisible": " (invisibile)",
       "visualIndicator": " (indicatore visivo visibile)",
       "recentApps": "• Oppure usa il selettore delle app recenti",
-      "volumeAlt": "• Oppure premi rapidamente Volume su/giù {{count}} volte"
+      "volumeAlt": "• Oppure premi rapidamente Volume su/giù {{count}} volte",
+      "volumeOnlyLine": "• Premi Volume + {{count}} volte entro {{timeout}} (nessun trigger touch)"
     }
   },
   "advanced": {
