@@ -127,6 +127,7 @@ const KioskScreen: React.FC<KioskScreenProps> = ({ navigation }) => {
   const [showBluetooth, setShowBluetooth] = useState(true);
   const [showVolume, setShowVolume] = useState(true);
   const [showTime, setShowTime] = useState(true);
+  const [showHomeButton, setShowHomeButton] = useState(false);
   const [statusBarTheme, setStatusBarTheme] = useState<'dark' | 'light'>('dark');
   const timerRef = useRef<any>(null);
 
@@ -1839,7 +1840,18 @@ const KioskScreen: React.FC<KioskScreenProps> = ({ navigation }) => {
       'onAppReturned',
       (event: any) => {
         // Set guard SYNCHRONOUSLY (before any setTimeout) to prevent race with loadSettings
-        if (event?.voluntary) {
+        if (event?.homeReturn) {
+          // Returning to Kiosk Home must NOT lock out multi-app/grid interactions behind PIN guard
+          isNavigatingToPinRef.current = false;
+          if (appLaunchTimeoutRef.current) {
+            clearTimeout(appLaunchTimeoutRef.current);
+            appLaunchTimeoutRef.current = null;
+          }
+          if (relaunchTimerRef.current) {
+            clearTimeout(relaunchTimerRef.current);
+            relaunchTimerRef.current = null;
+          }
+        } else if (event?.voluntary) {
           isNavigatingToPinRef.current = true;
           // Cancel any pending relaunch timeout
           if (appLaunchTimeoutRef.current) {
@@ -2103,7 +2115,10 @@ const KioskScreen: React.FC<KioskScreenProps> = ({ navigation }) => {
       setShowBluetooth(savedShowBluetooth);
       setShowVolume(savedShowVolume);
       setShowTime(savedShowTime);
+      setShowHomeButton(savedShowHomeButton);
       setStatusBarTheme(savedStatusBarTheme);
+      OverlayServiceModule.setStatusBarEnabled?.(savedStatusBarEnabled && savedStatusBarOnOverlay)?.catch(() => {});
+      OverlayServiceModule.setStatusBarItems?.(savedShowBattery, savedShowWifi, savedShowBluetooth, savedShowVolume, savedShowTime)?.catch(() => {});
       OverlayServiceModule.setStatusBarShowHomeButton?.(savedShowHomeButton)?.catch(() => {});
 
       // Load external app settings
@@ -3209,11 +3224,14 @@ const KioskScreen: React.FC<KioskScreenProps> = ({ navigation }) => {
     }
   };
 
-  const handleAppReturned = (event?: { voluntary?: boolean }): void => {
+  const handleAppReturned = (event?: { voluntary?: boolean; homeReturn?: boolean }): void => {
     const isVoluntary = event?.voluntary ?? false;
     setIsAppLaunched(false);
+    if (event?.homeReturn) {
+      setCountdownActive(false);
+    }
 
-    // Stop OverlayService only on a voluntary return (5-tap), matching MainActivity (#106).
+    // Stop OverlayService only on a voluntary return (5-tap or Home button), matching MainActivity (#106).
     // Involuntary returns include a transient resume while the external app is starting:
     // on a cold boot FreeKiosk resumes for a moment after launching it, and stopping here
     // left the app in front with no 5-tap escape. With FreeKiosk genuinely in front the
@@ -3492,6 +3510,21 @@ const KioskScreen: React.FC<KioskScreenProps> = ({ navigation }) => {
     }
   }, []);
 
+  const handleStatusBarHomePress = useCallback(() => {
+    if (dashboardModeEnabled) {
+      setDashboardShowGrid(true);
+      return;
+    }
+    if (displayMode === 'webview') {
+      const homeUrl = baseUrl || url;
+      if (homeUrl) {
+        currentWebViewUrlRef.current = homeUrl;
+        setUrl(homeUrl);
+        setWebViewKey(prev => prev + 1);
+      }
+    }
+  }, [dashboardModeEnabled, displayMode, baseUrl, url]);
+
   const webViewStatusBar = (
     <StatusBar
       showBattery={statusBarEnabled && showBattery}
@@ -3499,6 +3532,8 @@ const KioskScreen: React.FC<KioskScreenProps> = ({ navigation }) => {
       showBluetooth={statusBarEnabled && showBluetooth}
       showVolume={statusBarEnabled && showVolume}
       showTime={statusBarEnabled && showTime}
+      showHomeButton={statusBarEnabled && showHomeButton && !dashboardModeEnabled}
+      onHomePress={handleStatusBarHomePress}
       theme={statusBarTheme}
       dashboardMode={dashboardModeEnabled}
       navCanGoBack={navState.canGoBack}

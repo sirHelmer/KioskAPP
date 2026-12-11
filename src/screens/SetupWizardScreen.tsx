@@ -36,8 +36,9 @@ import { saveSecureApiKey, saveSecurePin } from '../utils/secureStorage';
 import QrScannerModal from '../components/QrScannerModal';
 import OverlayPermissionModule from '../utils/OverlayPermissionModule';
 import { OVERLAY_GRANT_COMMAND } from '../components/settings/TvBootPermissionNotice';
-import { carriesSecrets, parseSetupQr } from '../utils/setupQr';
-import type { SetupQrConfig, SetupQrSettingValue } from '../utils/setupQr';
+import { CloudSyncService } from '../utils/CloudSyncService';
+import { carriesSecrets, parseCloudEnrollQr, parseSetupQr } from '../utils/setupQr';
+import type { CloudEnrollQrConfig, SetupQrConfig, SetupQrSettingValue } from '../utils/setupQr';
 import { CLOUD_ENABLED } from '../config/features';
 import {
   TAP_RADIUS_DP,
@@ -57,7 +58,6 @@ type LockChoice = 'lock' | 'later';
 type Props = { navigation: NativeStackNavigationProp<RootStackParamList, 'Setup'> };
 
 const GUIDE_URL = 'https://freekiosk.app/docs/installation/';
-const CLOUD_URL = 'https://cloud.freekiosk.app';
 
 /** Key of the label of each orientation in the display settings (display.orientation.*). */
 const ORIENTATION_LABEL: Record<NonNullable<SetupQrConfig['orientation']>, string> = {
@@ -112,9 +112,10 @@ const SetupWizardScreen: React.FC<Props> = ({ navigation }) => {
   const [step, setStep] = useState<Step>('welcome');
   const [cloudIntent, setCloudIntent] = useState(false);
 
-  // A configuration read from a setup QR code (see setupQr.ts). While it is set, the wizard skips
-  // the steps the code already answers; nothing is saved before "Start the kiosk", as usual.
+  // A configuration read from a setup QR code (see setupQr.ts) or a custom Cloud enrollment QR.
+  // While set, the wizard skips the steps the code already answers; nothing is saved until confirmed.
   const [qrConfig, setQrConfig] = useState<SetupQrConfig | null>(null);
+  const [cloudEnrollQr, setCloudEnrollQr] = useState<CloudEnrollQrConfig | null>(null);
   const [scanning, setScanning] = useState(false);
   const [qrError, setQrError] = useState<string | undefined>();
 
@@ -222,6 +223,8 @@ const SetupWizardScreen: React.FC<Props> = ({ navigation }) => {
         return true;
       case 'qr':
         setQrConfig(null);
+        setCloudEnrollQr(null);
+        setSaveError(undefined);
         setStep('welcome');
         return true;
       default:
@@ -302,19 +305,66 @@ const SetupWizardScreen: React.FC<Props> = ({ navigation }) => {
     setStep(qrConfig ? 'ready' : 'alive');
   };
 
-  /** A code was scanned: check it, then show what it would apply (nothing is applied yet). */
+  /** A code was scanned: accept either a FreeKiosk setup QR or a custom KioskCloud enrollment QR. */
   const onQrScanned = (raw: string): void => {
     setScanning(false);
     const result = parseSetupQr(raw);
-    if (!result.ok) {
-      setQrError(
-        t(`setup.qr.error.${result.error}`, { field: result.field ?? '' }),
-      );
+    if (result.ok) {
+      setQrError(undefined);
+      setSaveError(undefined);
+      setCloudEnrollQr(null);
+      setQrConfig(result.config);
+      setStep('qr');
       return;
     }
-    setQrError(undefined);
-    setQrConfig(result.config);
-    setStep('qr');
+
+    if (CLOUD_ENABLED) {
+      const cloudQr = parseCloudEnrollQr(raw);
+      if (cloudQr) {
+        setQrError(undefined);
+        setSaveError(undefined);
+        setQrConfig(null);
+        setCloudEnrollQr(cloudQr);
+        setStep('qr');
+        return;
+      }
+    }
+
+    setQrError(
+      t(`setup.qr.error.${result.error}`, { field: result.field ?? '' }),
+    );
+  };
+
+  /** Direct Cloud enrollment from first-launch QR without requiring a temporary PIN first. */
+  const enrollFromCloudQr = async (): Promise<void> => {
+    if (busy || !cloudEnrollQr) return;
+    setBusy(true);
+    setSaveError(undefined);
+    try {
+      const PC = NativeModules.PlatformConstants as Record<string, string | undefined> | undefined;
+      const result = await CloudSyncService.enroll(
+        cloudEnrollQr.cloudUrl,
+        cloudEnrollQr.token,
+        {
+          model: PC?.Model ?? '',
+          manufacturer: PC?.Manufacturer ?? '',
+          android_version: PC?.Release ?? '',
+          app_version: PC?.appVersion ?? '',
+          serial_number: '',
+        },
+      );
+      if (result.success) {
+        await markSetupDone();
+        CloudSyncService.start();
+        navigation.reset({ index: 0, routes: [{ name: 'Kiosk' }] });
+      } else {
+        setSaveError(result.error ?? t('advanced.cloud.unknownError'));
+      }
+    } catch {
+      setSaveError(t('advanced.cloud.unknownError'));
+    } finally {
+      setBusy(false);
+    }
   };
 
   /** The user accepted the code: load it into the wizard's own state, then go on to the missing PIN or the end. */
@@ -458,11 +508,6 @@ const SetupWizardScreen: React.FC<Props> = ({ navigation }) => {
           </View>
           <Text style={styles.cardText}>{t('components.webView.cloudText')}</Text>
           <SettingsButton title={t('setup.welcome.cloudConnect')} variant="outline" onPress={startCloudPath} style={styles.gapSmall} />
-          {!Platform.isTV && (
-            <TouchableOpacity onPress={() => openLink(CLOUD_URL)} style={styles.linkButton}>
-              <Text style={styles.link}>{t('components.webView.cloudDiscover')}</Text>
-            </TouchableOpacity>
-          )}
         </View>
       )}
       <TouchableOpacity onPress={openAdvancedSettings} style={styles.linkButton}>
@@ -706,6 +751,37 @@ const SetupWizardScreen: React.FC<Props> = ({ navigation }) => {
 
   /** What the scanned code would apply, shown before anything is. */
   const renderQr = (): React.ReactNode => {
+    if (cloudEnrollQr && !qrConfig) {
+      const maskedToken =
+        cloudEnrollQr.token.length > 8
+          ? `${cloudEnrollQr.token.slice(0, 4)}••••${cloudEnrollQr.token.slice(-4)}`
+          : '••••';
+      return (
+        <>
+          <Text style={styles.title}>{t('advanced.cloud.enrollConfirmTitle')}</Text>
+          <View style={styles.card}>
+            <Text style={styles.cardText}>
+              {`${t('advanced.cloud.cloudUrl')}: ${cloudEnrollQr.cloudUrl}`}
+            </Text>
+            <Text style={styles.cardText}>
+              {`${t('advanced.cloud.enrollmentToken')}: ${maskedToken}`}
+            </Text>
+          </View>
+          {saveError && <Text style={styles.errorText}>{saveError}</Text>}
+          <SettingsButton
+            title={busy ? t('advanced.cloud.enrolling') : t('advanced.cloud.enrollDevice')}
+            icon="cloud-check"
+            size="large"
+            loading={busy}
+            disabled={busy}
+            onPress={enrollFromCloudQr}
+            style={styles.gap}
+            hasTVPreferredFocus={Platform.isTV}
+          />
+        </>
+      );
+    }
+
     if (!qrConfig) return null;
     const onOff = (value: boolean): string => t(value ? 'setup.qr.on' : 'setup.qr.off');
     let expiresText: string | undefined;

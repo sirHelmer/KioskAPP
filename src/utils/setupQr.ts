@@ -85,6 +85,11 @@ export interface SetupQrConfig {
   unusedSettings?: string[];
 }
 
+export interface CloudEnrollQrConfig {
+  cloudUrl: string;
+  token: string;
+}
+
 export type SetupQrError =
   | 'notQr' // not a FreeKiosk code at all
   | 'version' // a FreeKiosk code of a version this app does not know
@@ -208,4 +213,47 @@ export function parseSetupQr(raw: string, now: number = Date.now()): SetupQrResu
   }
 
   return { ok: true, config };
+}
+
+/**
+ * Reads a self-hosted / KioskCloud enrollment QR payload so first-launch setup
+ * can connect to any valid Cloud domain/IP without requiring a PIN first.
+ * Supports JSON ({ url|cloud_url|cloudUrl, token|enroll_token|enrollToken })
+ * and pipe-delimited ("<url>|<token>") payloads.
+ */
+export function parseCloudEnrollQr(raw: string): CloudEnrollQrConfig | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > SETUP_QR_MAX_LENGTH) return null;
+
+  let rawUrl: unknown;
+  let rawToken: unknown;
+
+  if (trimmed.startsWith('{')) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+    if (!isPlainObject(parsed) || 'freekiosk' in parsed) return null;
+    rawUrl = parsed.url ?? parsed.cloud_url ?? parsed.cloudUrl;
+    rawToken = parsed.token ?? parsed.enroll_token ?? parsed.enrollToken;
+  } else if (trimmed.includes('|')) {
+    const idx = trimmed.indexOf('|');
+    rawUrl = trimmed.slice(0, idx);
+    rawToken = trimmed.slice(idx + 1);
+  } else {
+    return null;
+  }
+
+  if (typeof rawUrl !== 'string' || typeof rawToken !== 'string') return null;
+  const check = normalizeWizardUrl(rawUrl);
+  if (!check.ok) return null;
+
+  const cloudUrl = check.url.replace(/\/+$/, '');
+  const token = rawToken.trim();
+  if (token.length < 4 || token.length > 256 || /\s/.test(token)) return null;
+
+  return { cloudUrl, token };
 }

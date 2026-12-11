@@ -1,4 +1,9 @@
-import { carriesSecrets, parseSetupQr, SETUP_QR_MAX_LENGTH } from '../src/utils/setupQr';
+import {
+  carriesSecrets,
+  parseCloudEnrollQr,
+  parseSetupQr,
+  SETUP_QR_MAX_LENGTH,
+} from '../src/utils/setupQr';
 
 const NOW = Date.parse('2026-12-03T12:00:00Z');
 const qr = (extra: Record<string, unknown> = {}) => JSON.stringify({ freekiosk: 1, url: 'https://example.com', ...extra });
@@ -222,5 +227,57 @@ describe('carriesSecrets', () => {
     expect(carriesSecrets({ url: 'https://example.com', pin: '1234' })).toBe(true);
     expect(carriesSecrets({ url: 'https://example.com', apiKey: 'abcdefgh12345678' })).toBe(true);
     expect(carriesSecrets({ url: 'https://example.com', kiosk: true })).toBe(false);
+  });
+});
+
+describe('parseCloudEnrollQr', () => {
+  it('accepts a custom self-hosted Cloud JSON payload and normalizes trailing slashes', () => {
+    expect(
+      parseCloudEnrollQr(
+        JSON.stringify({ url: 'https://conami.ihelmer.online/', token: 'enr_abc12345' }),
+      ),
+    ).toEqual({
+      cloudUrl: 'https://conami.ihelmer.online',
+      token: 'enr_abc12345',
+    });
+  });
+
+  it('accepts local network IP URLs and alternative field names', () => {
+    expect(
+      parseCloudEnrollQr(
+        JSON.stringify({ url: 'http://192.168.1.209:3000', token: 'TOKEN1234' }),
+      ),
+    ).toEqual({
+      cloudUrl: 'http://192.168.1.209:3000',
+      token: 'TOKEN1234',
+    });
+
+    expect(
+      parseCloudEnrollQr(
+        JSON.stringify({ cloud_url: 'https://my.cloud.local/', enroll_token: 'ABCD1234' }),
+      ),
+    ).toEqual({
+      cloudUrl: 'https://my.cloud.local',
+      token: 'ABCD1234',
+    });
+  });
+
+  it('accepts pipe-delimited "<url>|<token>" payloads', () => {
+    expect(parseCloudEnrollQr('https://conami.ihelmer.online|TOKEN1234')).toEqual({
+      cloudUrl: 'https://conami.ihelmer.online',
+      token: 'TOKEN1234',
+    });
+  });
+
+  it('rejects FreeKiosk setup QRs, missing/invalid fields and oversized payloads', () => {
+    expect(
+      parseCloudEnrollQr(JSON.stringify({ freekiosk: 1, url: 'https://conami.ihelmer.online', token: 'TOKEN1234' })),
+    ).toBeNull();
+    expect(parseCloudEnrollQr(JSON.stringify({ url: 'https://conami.ihelmer.online' }))).toBeNull();
+    expect(parseCloudEnrollQr(JSON.stringify({ url: 'https://conami.ihelmer.online', token: 'ab' }))).toBeNull();
+    expect(parseCloudEnrollQr(JSON.stringify({ url: 'https://conami.ihelmer.online', token: 'bad token' }))).toBeNull();
+    // eslint-disable-next-line no-script-url
+    expect(parseCloudEnrollQr(JSON.stringify({ url: 'javascript:alert(1)', token: 'TOKEN1234' }))).toBeNull();
+    expect(parseCloudEnrollQr('https://conami.ihelmer.online|' + 'x'.repeat(SETUP_QR_MAX_LENGTH))).toBeNull();
   });
 });

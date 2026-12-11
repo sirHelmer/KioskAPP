@@ -18,6 +18,7 @@ import { TrustedCertificatesSection } from '../../../components/TrustedCertifica
 import { CertificateInfo } from '../../../utils/CertificateModule';
 import AccessibilityModule from '../../../utils/AccessibilityModule';
 import { CloudSyncService } from '../../../utils/CloudSyncService';
+import { parseCloudEnrollQr } from '../../../utils/setupQr';
 import { CLOUD_ENABLED } from '../../../config/features';
 import { IS_PLAY_STORE_BUILD, openStoreListing, contactSupport, LinkResult, PLAY_STORE_WEB_URL, SUPPORT_ADDRESS } from '../../../utils/InAppReview';
 import QrScannerModal from '../../../components/QrScannerModal';
@@ -99,7 +100,7 @@ const AdvancedTab: React.FC<AdvancedTabProps> = ({
   // Cloud management state
   const [isEnrolled, setIsEnrolled] = useState(false);
   const [orgName, setOrgName] = useState<string | null>(null);
-  const [cloudUrl, setCloudUrl] = useState('https://cloud.freekiosk.app');
+  const [cloudUrl, setCloudUrl] = useState('');
   const [enrollToken, setEnrollToken] = useState('');
   const [enrolling, setEnrolling] = useState(false);
   const [unenrolling, setUnenrolling] = useState(false);
@@ -186,25 +187,34 @@ const AdvancedTab: React.FC<AdvancedTabProps> = ({
     );
   };
 
-  // Fill the enrollment fields from a scanned QR. The cloud dashboard encodes the bare
-  // token; we also tolerate a structured payload (JSON {url,token} or "url|token") so a
-  // future richer QR can fill the server URL too.
+  // Fill the enrollment fields from a scanned QR. Supports full custom Cloud QR
+  // payloads (JSON {url, token} or "url|token") via parseCloudEnrollQr, and falls
+  // back to partial JSON or bare token strings.
   const handleScanned = (raw: string) => {
     setShowScanner(false);
+    const parsedCloud = parseCloudEnrollQr(raw);
+    if (parsedCloud) {
+      setCloudUrl(parsedCloud.cloudUrl);
+      setEnrollToken(parsedCloud.token);
+      return;
+    }
+
     const data = raw.trim();
     let url: string | undefined;
     let token = data;
     try {
       const obj = JSON.parse(data);
-      if (obj && (obj.token || obj.url)) {
-        url = typeof obj.url === 'string' ? obj.url : undefined;
-        token = obj.token != null ? String(obj.token) : '';
+      if (obj && (obj.token || obj.url || obj.cloud_url || obj.cloudUrl)) {
+        const rawUrl = obj.url ?? obj.cloud_url ?? obj.cloudUrl;
+        const rawTok = obj.token ?? obj.enroll_token ?? obj.enrollToken;
+        url = typeof rawUrl === 'string' ? rawUrl : undefined;
+        token = rawTok != null ? String(rawTok) : '';
       }
     } catch {
       if (data.includes('|')) {
-        const [u, t] = data.split('|');
-        url = u;
-        token = t;
+        const idx = data.indexOf('|');
+        url = data.slice(0, idx);
+        token = data.slice(idx + 1);
       }
     }
     if (url) setCloudUrl(url);
@@ -296,7 +306,7 @@ const AdvancedTab: React.FC<AdvancedTabProps> = ({
             <SettingsInput
               label={t('advanced.cloud.cloudUrl')}
               icon="server"
-              placeholder="https://cloud.freekiosk.app"
+              placeholder="https://cloud.example.com"
               value={cloudUrl}
               onChangeText={setCloudUrl}
               keyboardType="url"

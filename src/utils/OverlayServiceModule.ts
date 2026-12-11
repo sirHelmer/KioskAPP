@@ -22,6 +22,13 @@ interface OverlayServiceModuleType {
   getButtonOpacity(): Promise<number>;
   setStatusBarEnabled(enabled: boolean): Promise<boolean>;
   getStatusBarEnabled(): Promise<boolean>;
+  setStatusBarItems?(
+    showBattery: boolean,
+    showWifi: boolean,
+    showBluetooth: boolean,
+    showVolume: boolean,
+    showTime: boolean
+  ): Promise<boolean>;
   setStatusBarShowHomeButton?(enabled: boolean): Promise<boolean>;
   setTestMode(enabled: boolean): Promise<boolean>;
   setBackButtonMode(mode: string): Promise<boolean>;

@@ -36,6 +36,8 @@ interface StatusBarProps {
   showBluetooth?: boolean;
   showVolume?: boolean;
   showTime?: boolean;
+  showHomeButton?: boolean;
+  onHomePress?: () => void;
   theme?: 'dark' | 'light';
   // Dashboard nav props
   dashboardMode?: boolean;
@@ -55,6 +57,8 @@ const StatusBar: React.FC<StatusBarProps> = ({
   showBluetooth = true,
   showVolume = true,
   showTime = true,
+  showHomeButton = false,
+  onHomePress,
   theme = 'dark',
   dashboardMode = false,
   navCanGoBack = false,
@@ -114,7 +118,7 @@ const StatusBar: React.FC<StatusBarProps> = ({
     };
   }, [showBattery, showWifi, showBluetooth, showVolume, showTime]);
 
-  if (!systemInfo && !dashboardMode) {
+  if (!systemInfo && !dashboardMode && !showHomeButton) {
     return null;
   }
 
@@ -188,6 +192,30 @@ const StatusBar: React.FC<StatusBarProps> = ({
   // Organize items: left side and right side to avoid center (camera)
   const leftItems = [];
   const rightItems = [];
+
+  if (showHomeButton && onHomePress) {
+    leftItems.push(
+      <TouchableOpacity
+        key="home"
+        testID="status-bar-home-button"
+        accessibilityLabel="Home"
+        onPress={onHomePress}
+        style={[
+          styles.homeButton,
+          isLightTheme ? styles.homeButtonLight : styles.homeButtonDark,
+        ]}
+        activeOpacity={0.7}
+      >
+        <MaterialCommunityIcons
+          name="home"
+          size={14}
+          color={colors.icon}
+          style={styles.iconMaterial}
+        />
+        <Text style={[styles.homeButtonText, { color: colors.text }]}>Home</Text>
+      </TouchableOpacity>
+    );
+  }
 
   // Battery - left side (hidden on a TV or a box, which has none)
   if (showBattery && systemInfo?.battery?.present !== false) {
@@ -294,10 +322,14 @@ const StatusBar: React.FC<StatusBarProps> = ({
     );
   }
 
+  const hasLine1Items =
+    (showHomeButton && Boolean(onHomePress)) ||
+    (systemInfo && (showBattery || showWifi || showBluetooth || showVolume || showTime));
+
   return (
     <View>
       {/* Line 1: System info */}
-      {systemInfo && (showBattery || showWifi || showBluetooth || showVolume || showTime) && (
+      {hasLine1Items && (
         <View style={[styles.container, { backgroundColor: colors.barBackground }]}>
           <View style={styles.leftSide}>
             {leftItems}
@@ -390,6 +422,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     marginRight: 8,
+  },
+  homeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginRight: 8,
+  },
+  homeButtonLight: {
+    backgroundColor: 'rgba(0, 0, 0, 0.08)',
+  },
+  homeButtonDark: {
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+  },
+  homeButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   icon: {
     fontSize: 14,

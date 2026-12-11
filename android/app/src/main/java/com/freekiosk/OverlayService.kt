@@ -1,9 +1,11 @@
 package com.freekiosk
 
 import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.app.usage.UsageStats
 import android.app.usage.UsageStatsManager
@@ -14,6 +16,8 @@ import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.wifi.WifiManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -73,12 +77,16 @@ class OverlayService : Service() {
 
         fun updateButtonOpacity(opacity: Float) {
             buttonOpacity = opacity
-            instance?.updateButtonAlpha()
+            Handler(Looper.getMainLooper()).post {
+                instance?.updateButtonAlpha()
+            }
         }
 
         fun updateStatusBarEnabled(enabled: Boolean) {
             statusBarEnabled = enabled
-            instance?.recreateStatusBar()
+            Handler(Looper.getMainLooper()).post {
+                instance?.recreateStatusBar()
+            }
         }
 
         fun updateStatusBarItems(battery: Boolean, wifi: Boolean, bluetooth: Boolean, volume: Boolean, time: Boolean) {
@@ -87,12 +95,16 @@ class OverlayService : Service() {
             showBluetooth = bluetooth
             showVolume = volume
             showTime = time
-            instance?.recreateStatusBar()
+            Handler(Looper.getMainLooper()).post {
+                instance?.recreateStatusBar()
+            }
         }
 
         fun updateStatusBarHomeButton(show: Boolean) {
             showHomeButton = show
-            instance?.recreateStatusBar()
+            Handler(Looper.getMainLooper()).post {
+                instance?.recreateStatusBar()
+            }
         }
 
         /**
@@ -107,6 +119,10 @@ class OverlayService : Service() {
                         service.destroyOverlay()
                         // Then recreate
                         service.createOverlay()
+                        if (statusBarEnabled) {
+                            service.createStatusBar()
+                            service.startStatusUpdates()
+                        }
                         DebugLog.d("OverlayService", "Return button brought to front")
                     } catch (e: Exception) {
                         DebugLog.e("OverlayService", "Failed to bring to front: ${e.message}")
@@ -392,7 +408,22 @@ class OverlayService : Service() {
 
         // Reload button opacity and status bar settings from SharedPreferences
         // This ensures we have the latest values when service is restarted
+        val oldStatusBarEnabled = statusBarEnabled
+        val oldShowHomeButton = showHomeButton
+        val oldShowBattery = showBattery
+        val oldShowWifi = showWifi
+        val oldShowBluetooth = showBluetooth
+        val oldShowVolume = showVolume
+        val oldShowTime = showTime
         loadButtonOpacity()
+        val statusBarSettingsChanged =
+            statusBarEnabled != oldStatusBarEnabled ||
+            showHomeButton != oldShowHomeButton ||
+            showBattery != oldShowBattery ||
+            showWifi != oldShowWifi ||
+            showBluetooth != oldShowBluetooth ||
+            showVolume != oldShowVolume ||
+            showTime != oldShowTime
         
         // Track if overlay parameters changed — avoid unnecessary destroy/recreate
         val oldReturnMode = returnMode
@@ -468,8 +499,13 @@ class OverlayService : Service() {
         }
 
         // Créer la status bar si activée ET si on a la permission
-        if (hasOverlayPermission && statusBarEnabled && statusBarView == null) {
-            createStatusBar()
+        if (hasOverlayPermission) {
+            if (statusBarEnabled && statusBarView == null) {
+                createStatusBar()
+                startStatusUpdates()
+            } else if (statusBarView != null && (statusBarSettingsChanged || !statusBarEnabled)) {
+                recreateStatusBar()
+            }
         }
         
         // START_STICKY: le service sera redémarré si tué par le système
@@ -679,8 +715,9 @@ class OverlayService : Service() {
         try {
             // Convertir dp en pixels
             val density = resources.displayMetrics.density
-            val heightPx = (28 * density).toInt() // 28dp de hauteur (réduit pour ressembler à une status bar standard)
+            val heightPx = ((if (showHomeButton) 36 else 28) * density).toInt()
             val paddingPx = (8 * density).toInt() // Padding réduit
+            val verticalPaddingPx = if (showHomeButton) (2 * density).toInt() else paddingPx / 2
             val textSizePx = 12f // Texte légèrement plus petit
             val iconSizePx = (16 * density).toInt() // Icônes légèrement plus petites
 
@@ -688,7 +725,7 @@ class OverlayService : Service() {
             val statusLayout = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(Color.parseColor("#E0000000")) // Noir plus opaque
-                setPadding(paddingPx, paddingPx / 2, paddingPx, paddingPx / 2)
+                setPadding(paddingPx, verticalPaddingPx, paddingPx, verticalPaddingPx)
                 gravity = Gravity.CENTER_VERTICAL
             }
 
@@ -727,27 +764,39 @@ class OverlayService : Service() {
 
             // Optional Kiosk Home button (returns from external app to Kiosk area without PIN)
             if (showHomeButton) {
+                val normalDrawable = GradientDrawable().apply {
+                    setColor(Color.parseColor("#55FFFFFF"))
+                    cornerRadius = 6f * density
+                }
+                val pressedDrawable = GradientDrawable().apply {
+                    setColor(Color.parseColor("#99FFFFFF"))
+                    cornerRadius = 6f * density
+                }
+                val homeBg = StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_pressed), pressedDrawable)
+                    addState(intArrayOf(), normalDrawable)
+                }
+                val homeHorizontalPaddingPx = (12 * density).toInt()
                 val homeBtn = TextView(this).apply {
                     text = "⌂ Home"
                     contentDescription = "Kiosk Home"
                     setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setTypeface(null, Typeface.BOLD)
-                    setPadding(paddingPx, paddingPx / 4, paddingPx, paddingPx / 4)
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(Color.parseColor("#38FFFFFF"))
-                        cornerRadius = 6f * density
-                    }
+                    gravity = Gravity.CENTER
+                    minWidth = (72 * density).toInt()
+                    setPadding(homeHorizontalPaddingPx, 0, homeHorizontalPaddingPx, 0)
+                    background = homeBg
                     isClickable = true
-                    isFocusable = true
+                    isFocusable = false
                     setOnClickListener {
-                        DebugLog.d("OverlayService", "Status bar Home button clicked")
+                        android.util.Log.i("OverlayService", "Status bar Home button clicked")
                         returnToKioskHome()
                     }
                 }
                 val homeParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
+                    LinearLayout.LayoutParams.MATCH_PARENT
                 ).apply {
                     setMargins(0, 0, paddingPx, 0)
                 }
@@ -908,6 +957,10 @@ class OverlayService : Service() {
             params.gravity = Gravity.TOP or Gravity.START  // Position en haut à gauche
             params.x = 0
             params.y = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                params.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
 
             windowManager?.addView(statusBarView, params)
             DebugLog.d("OverlayService", "Status bar created successfully at top of screen")
@@ -1219,47 +1272,82 @@ class OverlayService : Service() {
      */
     private fun returnToKioskHome() {
         try {
-            DebugLog.d("OverlayService", "returnToKioskHome() called")
+            android.util.Log.i("OverlayService", "returnToKioskHome() called")
             MainActivity.blockAutoRelaunch = true
-            destroyOverlay()
+            stopForegroundMonitoring()
+            stopOverlayRepinLoop()
 
             try {
-                val params = Arguments.createMap().apply { putBoolean("voluntary", true) }
+                val params = Arguments.createMap().apply {
+                    putBoolean("voluntary", true)
+                    putBoolean("homeReturn", true)
+                }
                 KioskModule.sendEventFromNative("onAppReturned", params)
             } catch (e: Exception) {
                 DebugLog.errorProduction("OverlayService", "Failed to send onAppReturned for Home: ${e.message}")
             }
 
-            try {
-                val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                for (task in am.appTasks) {
-                    if (task.taskInfo.baseActivity?.packageName == packageName) {
-                        task.moveToFront()
-                        val intent = Intent(this, MainActivity::class.java).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            putExtra("voluntaryReturn", true)
-                            putExtra("returnToKioskHome", true)
-                        }
-                        startActivity(intent)
-                        stopSelf()
-                        return
-                    }
-                }
-            } catch (e: Exception) {
-                DebugLog.errorProduction("OverlayService", "returnToKioskHome moveTaskToFront failed: ${e.message}")
-            }
-
-            val fallbackIntent = Intent(this, MainActivity::class.java).apply {
+            val homeIntent = Intent(this, MainActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
                 )
                 putExtra("voluntaryReturn", true)
                 putExtra("returnToKioskHome", true)
+                putExtra("navigateToPin", false)
             }
-            startActivity(fallbackIntent)
-            stopSelf()
+
+            try {
+                val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                for (task in am.appTasks) {
+                    val info = task.taskInfo
+                    val matchesApp =
+                        info.baseActivity?.packageName == packageName ||
+                        info.topActivity?.packageName == packageName ||
+                        info.origActivity?.packageName == packageName
+                    if (matchesApp) {
+                        task.moveToFront()
+                        try {
+                            val taskId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                info.taskId
+                            } else {
+                                @Suppress("DEPRECATION")
+                                info.id
+                            }
+                            am.moveTaskToFront(taskId, ActivityManager.MOVE_TASK_WITH_HOME)
+                        } catch (e: Exception) {
+                            DebugLog.d("OverlayService", "moveTaskToFront(id) skipped: ${e.message}")
+                        }
+                        break
+                    }
+                }
+            } catch (e: Exception) {
+                DebugLog.errorProduction("OverlayService", "returnToKioskHome appTasks moveToFront failed: ${e.message}")
+            }
+
+            try {
+                val pendingIntent = PendingIntent.getActivity(
+                    this,
+                    10042,
+                    homeIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val options = ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                    pendingIntent.send(this, 0, null, null, null, null, options.toBundle())
+                } else {
+                    pendingIntent.send()
+                }
+                DebugLog.d("OverlayService", "returnToKioskHome PendingIntent sent")
+            } catch (e: Exception) {
+                DebugLog.errorProduction("OverlayService", "returnToKioskHome PendingIntent failed, falling back to startActivity: ${e.message}")
+                startActivity(homeIntent)
+            }
         } catch (e: Exception) {
             DebugLog.errorProduction("OverlayService", "Error returning to Kiosk Home: ${e.message}")
         }
@@ -1670,6 +1758,10 @@ class OverlayService : Service() {
      * the external app directly from the native layer, avoiding the JS round-trip.
      */
     private fun bringFreeKioskToFront() {
+        if (MainActivity.blockAutoRelaunch) {
+            DebugLog.d("OverlayService", "Skipping bringFreeKioskToFront: blockAutoRelaunch=true")
+            return
+        }
         // If we have a locked external app, relaunch it directly
         val targetPackage = lockedPackage
         if (targetPackage != null) {

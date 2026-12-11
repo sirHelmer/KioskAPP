@@ -421,13 +421,16 @@ class MainActivity : ReactActivity() {
     }
   }
 
-  private fun sendAppReturnedEvent(voluntary: Boolean = false) {
+  private fun sendAppReturnedEvent(voluntary: Boolean = false, homeReturn: Boolean = false) {
     try {
       // Use KioskModule's static method to send event to React Native
       val params = Arguments.createMap()
       params.putBoolean("voluntary", voluntary)
+      if (homeReturn) {
+        params.putBoolean("homeReturn", true)
+      }
       KioskModule.sendEventFromNative("onAppReturned", params)
-      android.util.Log.d("MainActivity", "Sent onAppReturned event (voluntary=$voluntary)")
+      android.util.Log.d("MainActivity", "Sent onAppReturned event (voluntary=$voluntary, homeReturn=$homeReturn)")
     } catch (e: Exception) {
       android.util.Log.e("MainActivity", "Failed to send onAppReturned event: ${e.message}")
     }
@@ -910,16 +913,18 @@ class MainActivity : ReactActivity() {
       registerVolumeChangeReceiver()
     }
 
-    // Vérifier si c'est un retour volontaire (depuis l'intent de l'overlay - 5 taps)
+    // Vérifier si c'est un retour volontaire (depuis l'intent de l'overlay - 5 taps ou Home)
     val voluntaryReturn = intent?.getBooleanExtra("voluntaryReturn", false) ?: false
     val navigateToPin = intent?.getBooleanExtra("navigateToPin", false) ?: false
-    
-    if (voluntaryReturn) {
+    val returnToKioskHome = intent?.getBooleanExtra("returnToKioskHome", false) ?: false
+
+    if (voluntaryReturn || returnToKioskHome) {
       // Reset les flags pour les prochains resumes
       intent?.removeExtra("voluntaryReturn")
       intent?.removeExtra("navigateToPin")
+      intent?.removeExtra("returnToKioskHome")
       isVoluntaryReturn = true
-      DebugLog.d("MainActivity", "Voluntary return detected (5-tap), will navigate to PIN: $navigateToPin")
+      DebugLog.d("MainActivity", "Voluntary return detected, will navigate to PIN: $navigateToPin, homeReturn: $returnToKioskHome")
     }
 
     // Screensaver activated in External App mode: KioskModule.bringToFront() set this flag.
@@ -946,6 +951,10 @@ class MainActivity : ReactActivity() {
     // relaunch the external app.
     if (!isExternalAppMode || isVoluntaryReturn) {
       stopOverlayService()
+    }
+
+    if (returnToKioskHome) {
+      sendAppReturnedEvent(voluntary = true, homeReturn = true)
     }
 
     // NOTE: navigateToPin event is now sent directly by OverlayService via KioskModule.
