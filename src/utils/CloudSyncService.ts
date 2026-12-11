@@ -10,6 +10,7 @@ import { SignagePlaylist } from './SignagePlaylist';
 import { ServerClock } from './ServerClock';
 import { deviceTimeZone } from './DeviceTimeZone';
 import KioskModule from './KioskModule';
+import { collectInstalledAppsInventory } from './InstalledAppsInventory';
 import {
   CloudCredentials,
   SensitiveConfig,
@@ -235,6 +236,7 @@ class CloudSyncServiceClass {
 
       // Collect device telemetry for live status
       let telemetry: Record<string, unknown> = {};
+      let appsInventoryPayload: Record<string, unknown> = {};
       try {
         const status = await DeviceControlService.getStatus();
         // Refresh the capability list every heartbeat so granting a permission
@@ -242,6 +244,10 @@ class CloudSyncServiceClass {
         const capabilities = await getCapabilities().catch(() => [] as string[]);
         // Undefined (nothing reported) until a cloud has spoken of playlists
         const signageVersion = await SignagePlaylist.getVersionForReport();
+        const appsInventory = await collectInstalledAppsInventory(status.device.isDeviceOwner).catch(() => null);
+        if (appsInventory) {
+          appsInventoryPayload = { ...appsInventory };
+        }
         telemetry = {
           // No battery key on a TV or a box: the cloud keeps it empty instead of storing
           // a made-up level and raising a battery alert
@@ -306,6 +312,7 @@ class CloudSyncServiceClass {
           },
           body: JSON.stringify({
             ...telemetry,
+            ...appsInventoryPayload,
             config,
             config_version: configVersion,
             config_updated_at: configUpdatedAt,
