@@ -250,6 +250,8 @@ export const KEYS = {
   LOCKSCREEN_ROTATION_LOCK_ENABLED: '@kiosk_lockscreen_rotation_lock_enabled',
   // HTTP Basic Auth
   HTTP_BASIC_AUTH_USERNAME: '@kiosk_http_basic_auth_username',
+  // Optional Cloud GPS location reporting in heartbeat
+  CLOUD_LOCATION_REPORTING_ENABLED: '@kiosk_cloud_location_reporting_enabled',
   // Cloud sync metadata (local tracking only, never synced)
   CONFIG_UPDATED_AT: '@cloud_config_updated_at',
   CONFIG_VERSION: '@cloud_config_version',
@@ -708,6 +710,7 @@ export const StorageService = {
         KEYS.AUTO_BRIGHTNESS_MIN,
         KEYS.AUTO_BRIGHTNESS_MAX,
         KEYS.AUTO_BRIGHTNESS_OFFSET,
+        KEYS.CLOUD_LOCATION_REPORTING_ENABLED,
         KEYS.AUTO_BRIGHTNESS_UPDATE_INTERVAL,
         KEYS.AUTO_BRIGHTNESS_SAVED_MANUAL,
         // Brightness Management
@@ -4250,6 +4253,7 @@ export const StorageService = {
         },
       },
       advanced: {
+        cloudLocationEnabled: bool(KEYS.CLOUD_LOCATION_REPORTING_ENABLED, false),
         restApi: {
           enabled: bool(KEYS.REST_API_ENABLED),
           port: num(KEYS.REST_API_PORT, 8080),
@@ -4560,6 +4564,7 @@ export const StorageService = {
     }
 
     if (adv) {
+      set(KEYS.CLOUD_LOCATION_REPORTING_ENABLED, adv.cloudLocationEnabled);
       const ra = adv.restApi as Record<string, unknown> | undefined;
       if (ra) {
         set(KEYS.REST_API_ENABLED, ra.enabled);
@@ -4618,6 +4623,24 @@ export const StorageService = {
       await AsyncStorage.setItem(KEYS.LOCKSCREEN_CONTROLS_ENABLED, JSON.stringify(value));
     } catch (error) {
       console.error('Error saving lockscreen controls enabled:', error);
+    }
+  },
+
+  saveCloudLocationReportingEnabled: async (value: boolean): Promise<void> => {
+    try {
+      await AsyncStorage.setItem(KEYS.CLOUD_LOCATION_REPORTING_ENABLED, JSON.stringify(value));
+    } catch (error) {
+      console.error('Error saving cloud location reporting enabled:', error);
+    }
+  },
+
+  getCloudLocationReportingEnabled: async (): Promise<boolean> => {
+    try {
+      const value = await AsyncStorage.getItem(KEYS.CLOUD_LOCATION_REPORTING_ENABLED);
+      return value === null ? false : JSON.parse(value);
+    } catch (error) {
+      console.error('Error getting cloud location reporting enabled:', error);
+      return false;
     }
   },
 
